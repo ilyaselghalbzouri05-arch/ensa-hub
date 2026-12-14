@@ -139,18 +139,21 @@ export default function AcademiquePage() {
     }
   };
 
-  // Envoi d'une question au Chatbot Tuteur IA
-  const sendToAI = async (customPrompt?: string) => {
-    const question = customPrompt || chatInput;
-    if (!question.trim()) return;
+  // Envoi d'une question au Chatbot Tuteur IA (avec document optionnel explicite)
+  const sendToAI = async (customPrompt?: string, docOverride?: any) => {
+    const question = (customPrompt ?? chatInput).trim();
+    if (!question || aiLoading) return;
 
+    const targetDoc = docOverride !== undefined ? docOverride : selectedDoc;
     const newMessages = [...messages, { role: "user" as const, text: question }];
     setMessages(newMessages);
-    setChatInput("");
+    if (!customPrompt) {
+      setChatInput("");
+    }
     setAiLoading(true);
 
-    const context = selectedDoc
-      ? `Document sélectionné : ${selectedDoc.title} (${selectedDoc.type} - Module ${selectedDoc.module}, Niveau ${selectedDoc.level}). Contenu / Énoncé : ${selectedDoc.content_summary || "Non renseigné"}`
+    const context = targetDoc
+      ? `Document sélectionné : ${targetDoc.title} (${targetDoc.type} - Module ${targetDoc.module}, Niveau ${targetDoc.level}). Contenu / Énoncé : ${targetDoc.content_summary || "Non renseigné"}`
       : "Aucun document spécifique sélectionné.";
 
     try {
@@ -176,6 +179,15 @@ export default function AcademiquePage() {
     } finally {
       setAiLoading(false);
     }
+  };
+
+  // Sélectionne le document et lance immédiatement l'analyse étape par étape
+  const handleAnalyzeDoc = (doc: any) => {
+    setSelectedDoc(doc);
+    sendToAI(
+      "Explique-moi étape par étape la méthode pour résoudre ce document.",
+      doc
+    );
   };
 
   const filteredResources =
@@ -233,11 +245,10 @@ export default function AcademiquePage() {
                 {filteredResources.map((doc) => (
                   <div
                     key={doc.id}
-                    className={`p-4 rounded-xl border transition ${
-                      selectedDoc?.id === doc.id
-                        ? "border-blue-500 bg-blue-50/40"
-                        : "border-slate-200 hover:border-blue-300"
-                    }`}
+                    className={`p-4 rounded-xl border transition ${selectedDoc?.id === doc.id
+                      ? "border-blue-500 bg-blue-50/40"
+                      : "border-slate-200 hover:border-blue-300"
+                      }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -259,8 +270,10 @@ export default function AcademiquePage() {
                           </a>
                         )}
                         <button
-                          onClick={() => setSelectedDoc(doc)}
-                          className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700"
+                          type="button"
+                          disabled={aiLoading}
+                          onClick={() => handleAnalyzeDoc(doc)}
+                          className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-50"
                         >
                           Analyser avec IA
                         </button>
@@ -409,20 +422,24 @@ export default function AcademiquePage() {
             {selectedDoc && (
               <div className="p-2.5 bg-blue-50 border-b border-blue-100 flex flex-wrap gap-2">
                 <button
+                  type="button"
+                  disabled={aiLoading}
                   onClick={() =>
                     sendToAI("Explique-moi étape par étape la méthode pour résoudre ce document.")
                   }
-                  className="text-xs bg-white border border-blue-200 text-blue-700 px-2.5 py-1 rounded-lg hover:bg-blue-100 flex items-center gap-1"
+                  className="text-xs bg-white border border-blue-200 text-blue-700 px-2.5 py-1 rounded-lg hover:bg-blue-100 flex items-center gap-1 disabled:opacity-50"
                 >
                   <Sparkles className="w-3 h-3" /> Expliquer ce TD/Examen
                 </button>
                 <button
+                  type="button"
+                  disabled={aiLoading}
                   onClick={() =>
                     sendToAI(
                       "Génère un nouvel exercice d'entraînement similaire avec son corrigé détaillé."
                     )
                   }
-                  className="text-xs bg-white border border-blue-200 text-blue-700 px-2.5 py-1 rounded-lg hover:bg-blue-100 flex items-center gap-1"
+                  className="text-xs bg-white border border-blue-200 text-blue-700 px-2.5 py-1 rounded-lg hover:bg-blue-100 flex items-center gap-1 disabled:opacity-50"
                 >
                   <Sparkles className="w-3 h-3" /> Générer un exercice similaire
                 </button>
@@ -434,11 +451,10 @@ export default function AcademiquePage() {
               {messages.map((m, idx) => (
                 <div
                   key={idx}
-                  className={`p-3 rounded-xl text-sm whitespace-pre-wrap ${
-                    m.role === "user"
-                      ? "bg-blue-600 text-white ml-8"
-                      : "bg-slate-100 text-slate-800 mr-8"
-                  }`}
+                  className={`p-3 rounded-xl text-sm whitespace-pre-wrap ${m.role === "user"
+                    ? "bg-blue-600 text-white ml-8"
+                    : "bg-slate-100 text-slate-800 mr-8"
+                    }`}
                 >
                   {m.text}
                 </div>
