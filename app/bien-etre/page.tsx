@@ -1,0 +1,407 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { supabase } from "@/lib/supabase";
+import {
+  ArrowLeft,
+  HeartHandshake,
+  PhoneCall,
+  MessageSquareHeart,
+  Bot,
+  Send,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
+
+const STRESS_LABELS: Record<number, { label: string; color: string }> = {
+  1: { label: "1 — Très serein", color: "bg-emerald-100 text-emerald-800" },
+  2: { label: "2 — Calme", color: "bg-teal-100 text-teal-800" },
+  3: { label: "3 — Charge modérée", color: "bg-amber-100 text-amber-800" },
+  4: { label: "4 — Stress élevé (Examens/Projets)", color: "bg-orange-100 text-orange-800" },
+  5: { label: "5 — Surcharge / Besoin de soutien", color: "bg-red-100 text-red-800" },
+};
+
+export default function BienEtrePage() {
+  const [user, setUser] = useState<any>(null);
+
+  // 1. Suivi du stress
+  const [stressLevel, setStressLevel] = useState<number>(3);
+  const [stressNote, setStressNote] = useState("");
+  const [logs, setLogs] = useState<any[]>([]);
+  const [savingLog, setSavingLog] = useState(false);
+
+  // 2. Mur d'entraide anonyme
+  const [posts, setPosts] = useState<any[]>([]);
+  const [postCategory, setPostCategory] = useState("Motivation & Examens");
+  const [postContent, setPostContent] = useState("");
+  const [postingAnon, setPostingAnon] = useState(false);
+
+  // 3. Chatbot FAQ Procédures ENSA
+  const [faqInput, setFaqInput] = useState("");
+  const [faqMessages, setFaqMessages] = useState<{ role: "user" | "ai"; text: string }[]>([
+    {
+      role: "ai",
+      text: "Bonjour ! Je suis l'assistant administratif de l'ENSA Tanger. Pose-moi tes questions sur les attestations de scolarité, conventions de stage, absences justifiées, rattrapages ou la vie étudiante.",
+    },
+  ]);
+  const [faqLoading, setFaqLoading] = useState(false);
+
+  const fetchWellnessData = async () => {
+    const { data: authData } = await supabase.auth.getUser();
+    if (authData.user) {
+      setUser(authData.user);
+      const { data: myLogs } = await supabase
+        .from("wellness_logs")
+        .select("*")
+        .eq("user_id", authData.user.id)
+        .order("created_at", { ascending: false })
+        .limit(5);
+      setLogs(myLogs || []);
+    }
+
+    const { data: anonPosts } = await supabase
+      .from("anonymous_posts")
+      .select("*")
+      .order("created_at", { ascending: false });
+    setPosts(anonPosts || []);
+  };
+
+  useEffect(() => {
+    fetchWellnessData();
+  }, []);
+
+  // Enregistrer le niveau de stress personnel
+  const handleSaveStress = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    setSavingLog(true);
+    try {
+      const { error } = await supabase.from("wellness_logs").insert({
+        user_id: user.id,
+        stress_level: stressLevel,
+        note: stressNote,
+      });
+      if (error) throw error;
+      setStressNote("");
+      await fetchWellnessData();
+    } catch (err: any) {
+      alert("Erreur : " + err.message);
+    } finally {
+      setSavingLog(false);
+    }
+  };
+
+  // Publier un message 100% anonyme
+  const handlePostAnonymous = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!postContent.trim()) return;
+    setPostingAnon(true);
+    try {
+      const { error } = await supabase.from("anonymous_posts").insert({
+        category: postCategory,
+        content: postContent,
+      });
+      if (error) throw error;
+      setPostContent("");
+      await fetchWellnessData();
+    } catch (err: any) {
+      alert("Erreur : " + err.message);
+    } finally {
+      setPostingAnon(false);
+    }
+  };
+
+  // Interroger le Chatbot FAQ École
+  const askFaqAI = async (presetQuestion?: string) => {
+    const question = presetQuestion || faqInput;
+    if (!question.trim()) return;
+
+    const updated = [...faqMessages, { role: "user" as const, text: question }];
+    setFaqMessages(updated);
+    setFaqInput("");
+    setFaqLoading(true);
+
+    try {
+      const res = await fetch("/api/ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "faq",
+          prompt: question,
+        }),
+      });
+      const data = await res.json();
+      setFaqMessages([
+        ...updated,
+        { role: "ai", text: data.reply || data.error || "Erreur de réponse." },
+      ]);
+    } catch {
+      setFaqMessages([
+        ...updated,
+        { role: "ai", text: "Impossible de joindre l'assistant pour le moment." },
+      ]);
+    } finally {
+      setFaqLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      {/* Header */}
+      <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <Link href="/" className="p-2 rounded-lg hover:bg-slate-100 text-slate-600">
+            <ArrowLeft className="w-5 h-5" />
+          </Link>
+          <div>
+            <h1 className="text-lg font-bold text-rose-700">
+              4. Bien-être, Entraide & FAQ École
+            </h1>
+            <p className="text-xs text-slate-500">
+              Suivi personnel du stress, soutien psychologique, mur anonyme et assistant procédures
+            </p>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Colonne Gauche : Bien-être & Entraide Anonyme (7 colonnes) */}
+        <div className="lg:col-span-7 space-y-6">
+          {/* Contacts d'aide & Écoute */}
+          <section className="bg-rose-50 border border-rose-200 rounded-2xl p-6">
+            <h2 className="font-bold text-rose-900 flex items-center gap-2 mb-3">
+              <PhoneCall className="w-5 h-5 text-rose-600" />
+              Contacts d&apos;Écoute & Aide Psychologique
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="bg-white p-3.5 rounded-xl border border-rose-100">
+                <p className="font-bold text-slate-900">Cellule d&apos;Écoute Étudiante UAE / ENSA</p>
+                <p className="text-slate-600 mt-1">
+                  Accompagnement confidentiel et orientation médicale sur le campus de Boukhalef.
+                </p>
+                <p className="font-semibold text-rose-700 mt-1.5">
+                  Service Affaires Estudiantines — Bloc Administration
+                </p>
+              </div>
+              <div className="bg-white p-3.5 rounded-xl border border-rose-100">
+                <p className="font-bold text-slate-900">Ligne d&apos;Écoute & Soutien (Maroc)</p>
+                <p className="text-slate-600 mt-1">
+                  Écoute anonyme et gratuite en cas de détresse psychologique ou d&apos;urgence.
+                </p>
+                <p className="font-semibold text-rose-700 mt-1.5">
+                  SOS Détresse / Urgences : 141 (SAMU) • 19 (Police)
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* Baromètre personnel du stress */}
+          <section className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+            <h2 className="font-bold text-slate-800 flex items-center gap-2">
+              <HeartHandshake className="w-5 h-5 text-rose-600" />
+              Mon Baromètre de Stress (Confidentiel)
+            </h2>
+
+            <form onSubmit={handleSaveStress} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                  Comment te sens-tu aujourd&apos;hui ? ({STRESS_LABELS[stressLevel]?.label})
+                </label>
+                <input
+                  type="range"
+                  min={1}
+                  max={5}
+                  value={stressLevel}
+                  onChange={(e) => setStressLevel(Number(e.target.value))}
+                  className="w-full accent-rose-600"
+                />
+                <div className="flex justify-between text-[11px] text-slate-400">
+                  <span>1 (Serein)</span>
+                  <span>3 (Modéré)</span>
+                  <span>5 (Surchargé)</span>
+                </div>
+              </div>
+
+              <input
+                type="text"
+                placeholder="Note personnelle (ex: Préparation DS d'Analyse, besoin de pause...)"
+                value={stressNote}
+                onChange={(e) => setStressNote(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+
+              <button
+                type="submit"
+                disabled={savingLog}
+                className="px-4 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 disabled:opacity-50"
+              >
+                {savingLog ? "Enregistrement..." : "Enregistrer mon état du jour"}
+              </button>
+            </form>
+
+            {logs.length > 0 && (
+              <div className="pt-3 border-t border-slate-100 space-y-2">
+                <p className="text-xs font-semibold text-slate-500">Ton historique récent :</p>
+                {logs.map((l) => (
+                  <div
+                    key={l.id}
+                    className="flex items-center justify-between text-xs bg-slate-50 p-2.5 rounded-lg"
+                  >
+                    <span
+                      className={`px-2 py-0.5 rounded font-semibold ${
+                        STRESS_LABELS[l.stress_level]?.color
+                      }`}
+                    >
+                      {STRESS_LABELS[l.stress_level]?.label}
+                    </span>
+                    <span className="text-slate-600 truncate max-w-xs">{l.note || "—"}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Mur d'Entraide Anonyme */}
+          <section className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-bold text-slate-800 flex items-center gap-2">
+                <MessageSquareHeart className="w-5 h-5 text-indigo-600" />
+                Espace d&apos;Entraide & Soutien Anonyme ({posts.length})
+              </h2>
+              <span className="text-xs text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full flex items-center gap-1 font-medium">
+                <ShieldCheck className="w-3.5 h-3.5" /> 100% Anonyme
+              </span>
+            </div>
+
+            <form onSubmit={handlePostAnonymous} className="space-y-3">
+              <select
+                value={postCategory}
+                onChange={(e) => setPostCategory(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              >
+                <option value="Motivation & Examens">Motivation & Examens</option>
+                <option value="Conseil d'organisation">Conseil d&apos;organisation</option>
+                <option value="Besoin d'encouragement">Besoin d&apos;encouragement</option>
+              </select>
+              <textarea
+                rows={2}
+                required
+                placeholder="Partage un conseil, un mot d'encouragement ou ce que tu traverses sans révéler ton identité..."
+                value={postContent}
+                onChange={(e) => setPostContent(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+              <button
+                type="submit"
+                disabled={postingAnon}
+                className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {postingAnon ? "Publication..." : "Publier anonymement"}
+              </button>
+            </form>
+
+            <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1 pt-2">
+              {posts.map((p) => (
+                <div key={p.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                  <span className="inline-block px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-semibold mb-1.5">
+                    {p.category}
+                  </span>
+                  <p className="text-slate-800 text-sm leading-relaxed">{p.content}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+
+        {/* Colonne Droite : Chatbot Administratif FAQ École (5 colonnes) */}
+        <div className="lg:col-span-5">
+          <section className="bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col h-[720px] sticky top-6">
+            <div className="p-4 border-b border-slate-200 bg-slate-900 text-white rounded-t-2xl">
+              <div className="flex items-center gap-2 font-bold">
+                <Bot className="w-5 h-5 text-blue-400" />
+                <span>Chatbot FAQ & Procédures ENSA Tanger</span>
+              </div>
+              <p className="text-xs text-slate-300 mt-1">
+                Attestations, conventions de stage, absences, rattrapages
+              </p>
+            </div>
+
+            {/* Questions fréquentes en 1 clic */}
+            <div className="p-2.5 bg-slate-100 border-b border-slate-200 flex flex-wrap gap-1.5">
+              <button
+                onClick={() =>
+                  askFaqAI("Comment obtenir une attestation de scolarité ou un relevé de notes à l'ENSA Tanger ?")
+                }
+                className="text-xs bg-white border border-slate-300 text-slate-700 px-2.5 py-1 rounded-lg hover:bg-slate-50 flex items-center gap-1"
+              >
+                <Sparkles className="w-3 h-3 text-blue-600" /> Attestation de scolarité
+              </button>
+              <button
+                onClick={() =>
+                  askFaqAI("Quelle est la procédure pour demander et signer une convention de stage ?")
+                }
+                className="text-xs bg-white border border-slate-300 text-slate-700 px-2.5 py-1 rounded-lg hover:bg-slate-50 flex items-center gap-1"
+              >
+                <Sparkles className="w-3 h-3 text-blue-600" /> Convention de stage
+              </button>
+              <button
+                onClick={() =>
+                  askFaqAI("Comment justifier une absence à un TP ou un contrôle continu ?")
+                }
+                className="text-xs bg-white border border-slate-300 text-slate-700 px-2.5 py-1 rounded-lg hover:bg-slate-50 flex items-center gap-1"
+              >
+                <Sparkles className="w-3 h-3 text-blue-600" /> Justifier une absence
+              </button>
+            </div>
+
+            {/* Fil de discussion */}
+            <div className="flex-1 p-4 overflow-y-auto space-y-3">
+              {faqMessages.map((m, idx) => (
+                <div
+                  key={idx}
+                  className={`p-3 rounded-xl text-sm whitespace-pre-wrap ${
+                    m.role === "user"
+                      ? "bg-slate-900 text-white ml-8"
+                      : "bg-slate-100 text-slate-800 mr-8"
+                  }`}
+                >
+                  {m.text}
+                </div>
+              ))}
+              {faqLoading && (
+                <div className="text-xs text-slate-500 italic">
+                  Recherche de la procédure...
+                </div>
+              )}
+            </div>
+
+            {/* Saisie */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                askFaqAI();
+              }}
+              className="p-3 border-t border-slate-200 flex gap-2"
+            >
+              <input
+                type="text"
+                value={faqInput}
+                onChange={(e) => setFaqInput(e.target.value)}
+                placeholder="Posez votre question administrative..."
+                className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+              <button
+                type="submit"
+                disabled={faqLoading}
+                className="p-2.5 rounded-lg bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            </form>
+          </section>
+        </div>
+      </main>
+    </div>
+  );
+}
