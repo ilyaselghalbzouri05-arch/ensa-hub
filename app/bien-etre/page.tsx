@@ -12,6 +12,7 @@ import {
   Send,
   ShieldCheck,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 
 const STRESS_LABELS: Record<number, { label: string; color: string }> = {
@@ -30,6 +31,7 @@ export default function BienEtrePage() {
   const [stressNote, setStressNote] = useState("");
   const [logs, setLogs] = useState<any[]>([]);
   const [savingLog, setSavingLog] = useState(false);
+  const [deletingLogId, setDeletingLogId] = useState<string | number | null>(null);
 
   // 2. Mur d'entraide anonyme
   const [posts, setPosts] = useState<any[]>([]);
@@ -58,6 +60,9 @@ export default function BienEtrePage() {
         .order("created_at", { ascending: false })
         .limit(5);
       setLogs(myLogs || []);
+    } else {
+      setUser(null);
+      setLogs([]);
     }
 
     const { data: anonPosts } = await supabase
@@ -74,13 +79,16 @@ export default function BienEtrePage() {
   // Enregistrer le niveau de stress personnel
   const handleSaveStress = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return;
+    if (!user) {
+      alert("Veuillez vous connecter pour enregistrer votre baromètre de stress.");
+      return;
+    }
     setSavingLog(true);
     try {
       const { error } = await supabase.from("wellness_logs").insert({
         user_id: user.id,
         stress_level: stressLevel,
-        note: stressNote,
+        note: stressNote.trim(),
       });
       if (error) throw error;
       setStressNote("");
@@ -92,6 +100,26 @@ export default function BienEtrePage() {
     }
   };
 
+  // Supprimer un suivi de stress personnel
+  const handleDeleteLog = async (id: string | number) => {
+    if (!user) return;
+    if (!window.confirm("Voulez-vous vraiment supprimer cet enregistrement ?")) return;
+
+    setDeletingLogId(id);
+    try {
+      const { error } = await supabase
+        .from("wellness_logs")
+        .delete()
+        .eq("id", id);
+      if (error) throw error;
+      await fetchWellnessData();
+    } catch (err: any) {
+      alert("Erreur suppression : " + err.message);
+    } finally {
+      setDeletingLogId(null);
+    }
+  };
+
   // Publier un message 100% anonyme
   const handlePostAnonymous = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -100,7 +128,7 @@ export default function BienEtrePage() {
     try {
       const { error } = await supabase.from("anonymous_posts").insert({
         category: postCategory,
-        content: postContent,
+        content: postContent.trim(),
       });
       if (error) throw error;
       setPostContent("");
@@ -114,12 +142,12 @@ export default function BienEtrePage() {
 
   // Interroger le Chatbot FAQ École
   const askFaqAI = async (presetQuestion?: string) => {
-    const question = presetQuestion || faqInput;
-    if (!question.trim()) return;
+    const question = (presetQuestion ?? faqInput).trim();
+    if (!question || faqLoading) return;
 
     const updated = [...faqMessages, { role: "user" as const, text: question }];
     setFaqMessages(updated);
-    setFaqInput("");
+    if (!presetQuestion) setFaqInput("");
     setFaqLoading(true);
 
     try {
@@ -151,12 +179,21 @@ export default function BienEtrePage() {
       {/* Header */}
       <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <Link href="/" className="p-2 rounded-lg hover:bg-slate-100 text-slate-600">
+          <Link
+            href="/"
+            className="flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-slate-100 text-slate-600"
+            title="Retour à l'accueil"
+          >
             <ArrowLeft className="w-5 h-5" />
+            <img
+              src="/logo-ensa-tanger.png"
+              alt="Logo ENSA Tanger"
+              className="h-9 w-auto object-contain shrink-0"
+            />
           </Link>
           <div>
             <h1 className="text-lg font-bold text-rose-700">
-              4. Bien-être, Entraide & FAQ École
+              4. Bien-être, Entraide &amp; FAQ École
             </h1>
             <p className="text-xs text-slate-500">
               Suivi personnel du stress, soutien psychologique, mur anonyme et assistant procédures
@@ -172,7 +209,7 @@ export default function BienEtrePage() {
           <section className="bg-rose-50 border border-rose-200 rounded-2xl p-6">
             <h2 className="font-bold text-rose-900 flex items-center gap-2 mb-3">
               <PhoneCall className="w-5 h-5 text-rose-600" />
-              Contacts d&apos;Écoute & Aide Psychologique
+              Contacts d&apos;Écoute &amp; Aide Psychologique
             </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div className="bg-white p-3.5 rounded-xl border border-rose-100">
@@ -185,7 +222,7 @@ export default function BienEtrePage() {
                 </p>
               </div>
               <div className="bg-white p-3.5 rounded-xl border border-rose-100">
-                <p className="font-bold text-slate-900">Ligne d&apos;Écoute & Soutien (Maroc)</p>
+                <p className="font-bold text-slate-900">Ligne d&apos;Écoute &amp; Soutien (Maroc)</p>
                 <p className="text-slate-600 mt-1">
                   Écoute anonyme et gratuite en cas de détresse psychologique ou d&apos;urgence.
                 </p>
@@ -246,16 +283,26 @@ export default function BienEtrePage() {
                 {logs.map((l) => (
                   <div
                     key={l.id}
-                    className="flex items-center justify-between text-xs bg-slate-50 p-2.5 rounded-lg"
+                    className="flex items-center justify-between gap-2 text-xs bg-slate-50 p-2.5 rounded-lg"
                   >
                     <span
-                      className={`px-2 py-0.5 rounded font-semibold ${
-                        STRESS_LABELS[l.stress_level]?.color
-                      }`}
+                      className={`px-2 py-0.5 rounded font-semibold shrink-0 ${STRESS_LABELS[l.stress_level]?.color}`}
                     >
                       {STRESS_LABELS[l.stress_level]?.label}
                     </span>
-                    <span className="text-slate-600 truncate max-w-xs">{l.note || "—"}</span>
+                    <span className="text-slate-600 truncate flex-1">{l.note || "—"}</span>
+                    {user && l.user_id === user.id && (
+                      <button
+                        type="button"
+                        disabled={deletingLogId === l.id}
+                        onClick={() => handleDeleteLog(l.id)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-red-200 text-red-600 hover:bg-red-50 text-[11px] font-medium disabled:opacity-50 shrink-0"
+                        title="Supprimer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        {deletingLogId === l.id ? "..." : "Supprimer"}
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -267,7 +314,7 @@ export default function BienEtrePage() {
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-slate-800 flex items-center gap-2">
                 <MessageSquareHeart className="w-5 h-5 text-indigo-600" />
-                Espace d&apos;Entraide & Soutien Anonyme ({posts.length})
+                Espace d&apos;Entraide &amp; Soutien Anonyme ({posts.length})
               </h2>
               <span className="text-xs text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full flex items-center gap-1 font-medium">
                 <ShieldCheck className="w-3.5 h-3.5" /> 100% Anonyme
@@ -280,7 +327,7 @@ export default function BienEtrePage() {
                 onChange={(e) => setPostCategory(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               >
-                <option value="Motivation & Examens">Motivation & Examens</option>
+                <option value="Motivation & Examens">Motivation &amp; Examens</option>
                 <option value="Conseil d'organisation">Conseil d&apos;organisation</option>
                 <option value="Besoin d'encouragement">Besoin d&apos;encouragement</option>
               </select>
@@ -320,7 +367,7 @@ export default function BienEtrePage() {
             <div className="p-4 border-b border-slate-200 bg-slate-900 text-white rounded-t-2xl">
               <div className="flex items-center gap-2 font-bold">
                 <Bot className="w-5 h-5 text-blue-400" />
-                <span>Chatbot FAQ & Procédures ENSA Tanger</span>
+                <span>Chatbot FAQ &amp; Procédures ENSA Tanger</span>
               </div>
               <p className="text-xs text-slate-300 mt-1">
                 Attestations, conventions de stage, absences, rattrapages
@@ -330,26 +377,32 @@ export default function BienEtrePage() {
             {/* Questions fréquentes en 1 clic */}
             <div className="p-2.5 bg-slate-100 border-b border-slate-200 flex flex-wrap gap-1.5">
               <button
+                type="button"
+                disabled={faqLoading}
                 onClick={() =>
                   askFaqAI("Comment obtenir une attestation de scolarité ou un relevé de notes à l'ENSA Tanger ?")
                 }
-                className="text-xs bg-white border border-slate-300 text-slate-700 px-2.5 py-1 rounded-lg hover:bg-slate-50 flex items-center gap-1"
+                className="text-xs bg-white border border-slate-300 text-slate-700 px-2.5 py-1 rounded-lg hover:bg-slate-50 flex items-center gap-1 disabled:opacity-50"
               >
                 <Sparkles className="w-3 h-3 text-blue-600" /> Attestation de scolarité
               </button>
               <button
+                type="button"
+                disabled={faqLoading}
                 onClick={() =>
                   askFaqAI("Quelle est la procédure pour demander et signer une convention de stage ?")
                 }
-                className="text-xs bg-white border border-slate-300 text-slate-700 px-2.5 py-1 rounded-lg hover:bg-slate-50 flex items-center gap-1"
+                className="text-xs bg-white border border-slate-300 text-slate-700 px-2.5 py-1 rounded-lg hover:bg-slate-50 flex items-center gap-1 disabled:opacity-50"
               >
                 <Sparkles className="w-3 h-3 text-blue-600" /> Convention de stage
               </button>
               <button
+                type="button"
+                disabled={faqLoading}
                 onClick={() =>
                   askFaqAI("Comment justifier une absence à un TP ou un contrôle continu ?")
                 }
-                className="text-xs bg-white border border-slate-300 text-slate-700 px-2.5 py-1 rounded-lg hover:bg-slate-50 flex items-center gap-1"
+                className="text-xs bg-white border border-slate-300 text-slate-700 px-2.5 py-1 rounded-lg hover:bg-slate-50 flex items-center gap-1 disabled:opacity-50"
               >
                 <Sparkles className="w-3 h-3 text-blue-600" /> Justifier une absence
               </button>
