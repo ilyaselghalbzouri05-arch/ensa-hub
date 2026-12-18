@@ -38,6 +38,7 @@ export default function BienEtrePage() {
   const [postCategory, setPostCategory] = useState("Motivation & Examens");
   const [postContent, setPostContent] = useState("");
   const [postingAnon, setPostingAnon] = useState(false);
+  const [deletingPostId, setDeletingPostId] = useState<string | number | null>(null);
 
   // 3. Chatbot FAQ Procédures ENSA
   const [faqInput, setFaqInput] = useState("");
@@ -137,6 +138,29 @@ export default function BienEtrePage() {
       alert("Erreur : " + err.message);
     } finally {
       setPostingAnon(false);
+    }
+  };
+
+  // Supprimer un message anonyme (modération / compte connecté)
+  const handleDeletePost = async (id: string | number) => {
+    if (!user) {
+      alert("Veuillez vous connecter pour supprimer un message.");
+      return;
+    }
+    if (!window.confirm("Voulez-vous vraiment supprimer ce message anonyme ?")) return;
+
+    setDeletingPostId(id);
+    try {
+      const { error } = await supabase
+        .from("anonymous_posts")
+        .delete()
+        .eq("id", id);
+      if (error) throw error;
+      await fetchWellnessData();
+    } catch (err: any) {
+      alert("Erreur suppression : " + err.message);
+    } finally {
+      setDeletingPostId(null);
     }
   };
 
@@ -351,9 +375,23 @@ export default function BienEtrePage() {
             <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1 pt-2">
               {posts.map((p) => (
                 <div key={p.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-                  <span className="inline-block px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-semibold mb-1.5">
-                    {p.category}
-                  </span>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <span className="inline-block px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-semibold">
+                      {p.category}
+                    </span>
+                    {user && (
+                      <button
+                        type="button"
+                        disabled={deletingPostId === p.id}
+                        onClick={() => handleDeletePost(p.id)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-red-200 text-red-600 hover:bg-red-50 text-[11px] font-medium disabled:opacity-50 shrink-0"
+                        title="Supprimer ce message"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        {deletingPostId === p.id ? "..." : "Supprimer"}
+                      </button>
+                    )}
+                  </div>
                   <p className="text-slate-800 text-sm leading-relaxed">{p.content}</p>
                 </div>
               ))}
