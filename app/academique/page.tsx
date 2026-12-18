@@ -12,6 +12,7 @@ import {
   BellPlus,
   Sparkles,
   ExternalLink,
+  Trash2,
 } from "lucide-react";
 
 export default function AcademiquePage() {
@@ -28,6 +29,7 @@ export default function AcademiquePage() {
   const [summaryText, setSummaryText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [deletingDocId, setDeletingDocId] = useState<string | number | null>(null);
 
   // États pour les alertes emploi du temps
   const [alertTitle, setAlertTitle] = useState("");
@@ -53,8 +55,11 @@ export default function AcademiquePage() {
         .from("profiles")
         .select("*")
         .eq("id", authData.user.id)
-        .single();
+        .maybeSingle();
       setProfile(prof);
+    } else {
+      setUser(null);
+      setProfile(null);
     }
 
     const { data: docs } = await supabase
@@ -68,10 +73,18 @@ export default function AcademiquePage() {
     fetchData();
   }, []);
 
+  const requireAuth = () => {
+    if (!user) {
+      alert("Veuillez vous connecter pour effectuer cette action.");
+      return false;
+    }
+    return true;
+  };
+
   // Upload d'un fichier vers Supabase Storage + insertion en base
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return;
+    if (!requireAuth()) return;
     setUploading(true);
 
     try {
@@ -93,12 +106,12 @@ export default function AcademiquePage() {
       }
 
       const { error: insertError } = await supabase.from("academic_resources").insert({
-        title,
-        module: moduleName,
+        title: title.trim(),
+        module: moduleName.trim(),
         level,
         type: docType,
         file_url: publicUrl,
-        content_summary: summaryText,
+        content_summary: summaryText.trim(),
         uploaded_by: user.id,
       });
 
@@ -116,15 +129,39 @@ export default function AcademiquePage() {
     }
   };
 
+  // Supprimer un document partagé
+  const handleDeleteDoc = async (doc: any) => {
+    if (!requireAuth()) return;
+    if (!window.confirm("Voulez-vous vraiment supprimer ce document ?")) return;
+
+    setDeletingDocId(doc.id);
+    try {
+      const { error } = await supabase
+        .from("academic_resources")
+        .delete()
+        .eq("id", doc.id);
+      if (error) throw error;
+
+      if (selectedDoc?.id === doc.id) {
+        setSelectedDoc(null);
+      }
+      await fetchData();
+    } catch (err: any) {
+      alert("Erreur suppression : " + err.message);
+    } finally {
+      setDeletingDocId(null);
+    }
+  };
+
   // Publication d'une notification d'emploi du temps
   const handlePostAlert = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return;
+    if (!requireAuth()) return;
     setPostingAlert(true);
     try {
       const { error } = await supabase.from("announcements").insert({
-        title: alertTitle,
-        message: alertMessage,
+        title: alertTitle.trim(),
+        message: alertMessage.trim(),
         target_level: level,
         author_id: user.id,
       });
@@ -200,11 +237,20 @@ export default function AcademiquePage() {
       {/* Header */}
       <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <Link href="/" className="p-2 rounded-lg hover:bg-slate-100 text-slate-600">
+          <Link
+            href="/"
+            className="flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-slate-100 text-slate-600"
+            title="Retour à l'accueil"
+          >
             <ArrowLeft className="w-5 h-5" />
+            <img
+              src="/logo-ensa-tanger.png"
+              alt="Logo ENSA Tanger"
+              className="h-9 w-auto object-contain shrink-0"
+            />
           </Link>
           <div>
-            <h1 className="text-lg font-bold text-blue-700">1. Académique & Assistant IA</h1>
+            <h1 className="text-lg font-bold text-blue-700">1. Académique &amp; Assistant IA</h1>
             <p className="text-xs text-slate-500">
               TDs, anciens examens, tuteur IA et alertes de cours
             </p>
@@ -246,8 +292,8 @@ export default function AcademiquePage() {
                   <div
                     key={doc.id}
                     className={`p-4 rounded-xl border transition ${selectedDoc?.id === doc.id
-                      ? "border-blue-500 bg-blue-50/40"
-                      : "border-slate-200 hover:border-blue-300"
+                        ? "border-blue-500 bg-blue-50/40"
+                        : "border-slate-200 hover:border-blue-300"
                       }`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -277,6 +323,18 @@ export default function AcademiquePage() {
                         >
                           Analyser avec IA
                         </button>
+                        {user && doc.uploaded_by === user.id && (
+                          <button
+                            type="button"
+                            disabled={deletingDocId === doc.id}
+                            onClick={() => handleDeleteDoc(doc)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-medium disabled:opacity-50"
+                            title="Supprimer le document"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            {deletingDocId === doc.id ? "..." : "Supprimer"}
+                          </button>
+                        )}
                       </div>
                     </div>
                     {doc.content_summary && (
@@ -395,7 +453,7 @@ export default function AcademiquePage() {
               <button
                 type="submit"
                 disabled={postingAlert}
-                className="px-4 py-2 rounded-lg bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700"
+                className="px-4 py-2 rounded-lg bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700 disabled:opacity-50"
               >
                 {postingAlert ? "Publication..." : "Diffuser l'alerte"}
               </button>
@@ -409,7 +467,7 @@ export default function AcademiquePage() {
             <div className="p-4 border-b border-slate-200 bg-blue-600 text-white rounded-t-2xl">
               <div className="flex items-center gap-2 font-bold">
                 <Bot className="w-5 h-5" />
-                <span>Tuteur IA — TDs & Examens</span>
+                <span>Tuteur IA — TDs &amp; Examens</span>
               </div>
               <p className="text-xs text-blue-100 mt-1">
                 {selectedDoc
@@ -452,8 +510,8 @@ export default function AcademiquePage() {
                 <div
                   key={idx}
                   className={`p-3 rounded-xl text-sm whitespace-pre-wrap ${m.role === "user"
-                    ? "bg-blue-600 text-white ml-8"
-                    : "bg-slate-100 text-slate-800 mr-8"
+                      ? "bg-blue-600 text-white ml-8"
+                      : "bg-slate-100 text-slate-800 mr-8"
                     }`}
                 >
                   {m.text}
