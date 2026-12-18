@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import ReactMarkdown from "react-markdown";
 import { supabase } from "@/lib/supabase";
 import {
   ArrowLeft,
@@ -16,6 +17,21 @@ import {
 } from "lucide-react";
 
 type ChatMessage = { role: "user" | "ai"; text: string };
+
+function extractStoragePathFromPublicUrl(
+  publicUrl: string,
+  bucketName: string
+): string | null {
+  try {
+    const url = new URL(publicUrl);
+    const marker = `/storage/v1/object/public/${bucketName}/`;
+    const idx = url.pathname.indexOf(marker);
+    if (idx === -1) return null;
+    return decodeURIComponent(url.pathname.slice(idx + marker.length));
+  } catch {
+    return null;
+  }
+}
 
 export default function AcademiquePage() {
   const [user, setUser] = useState<any>(null);
@@ -36,6 +52,7 @@ export default function AcademiquePage() {
   // États pour les alertes emploi du temps
   const [alertTitle, setAlertTitle] = useState("");
   const [alertMessage, setAlertMessage] = useState("");
+  const [alertLevel, setAlertLevel] = useState("1AP");
   const [postingAlert, setPostingAlert] = useState(false);
 
   // États pour le Chatbot IA
@@ -107,7 +124,9 @@ export default function AcademiquePage() {
       if (file) {
         const rawExt = file.name.split(".").pop()?.toLowerCase() || "bin";
         const safeExt = rawExt.replace(/[^a-z0-9]/g, "") || "bin";
-        const fileName = `${Date.now()}-${Math.random().toString(36).substring(2)}.${safeExt}`;
+        const fileName = `${user.id}/${Date.now()}-${Math.random()
+          .toString(36)
+          .substring(2)}.${safeExt}`;
 
         const { error: uploadError } = await supabase.storage
           .from("academic-files")
@@ -145,13 +164,28 @@ export default function AcademiquePage() {
     }
   };
 
-  // Supprimer un document partagé
+  // Supprimer un document partagé (+ fichier Storage si présent)
   const handleDeleteDoc = async (doc: any) => {
     if (!requireAuth()) return;
     if (!window.confirm("Voulez-vous vraiment supprimer ce document ?")) return;
 
     setDeletingDocId(doc.id);
     try {
+      if (typeof doc.file_url === "string" && doc.file_url.trim()) {
+        const storagePath = extractStoragePathFromPublicUrl(
+          doc.file_url,
+          "academic-files"
+        );
+        if (storagePath) {
+          const { error: storageError } = await supabase.storage
+            .from("academic-files")
+            .remove([storagePath]);
+          if (storageError) {
+            console.error("Erreur suppression fichier Storage:", storageError);
+          }
+        }
+      }
+
       const { error } = await supabase
         .from("academic_resources")
         .delete()
@@ -178,7 +212,7 @@ export default function AcademiquePage() {
       const { error } = await supabase.from("announcements").insert({
         title: alertTitle.trim(),
         message: alertMessage.trim(),
-        target_level: level,
+        target_level: alertLevel,
         author_id: user.id,
       });
       if (error) throw error;
@@ -226,10 +260,9 @@ export default function AcademiquePage() {
       });
 
       const data = await res.json().catch(() => ({}));
-      const replyText =
-        res.ok
-          ? data.reply || "Aucune réponse reçue."
-          : data.error || data.reply || `Erreur API (${res.status}).`;
+      const replyText = res.ok
+        ? data.reply || "Aucune réponse reçue."
+        : data.error || data.reply || `Erreur API (${res.status}).`;
 
       setMessages((prev) => [...prev, { role: "ai", text: replyText }]);
     } catch {
@@ -274,12 +307,19 @@ export default function AcademiquePage() {
             />
           </Link>
           <div>
-            <h1 className="text-lg font-bold text-blue-700">1. Académique &amp; Assistant IA</h1>
+            <h1 className="text-lg font-bold text-blue-700">
+              1. Académique &amp; Assistant IA
+            </h1>
             <p className="text-xs text-slate-500">
               TDs, anciens examens, tuteur IA et alertes de cours
             </p>
           </div>
         </div>
+        {profile?.full_name && (
+          <span className="text-xs text-slate-600 hidden sm:inline">
+            {profile.full_name}
+          </span>
+        )}
       </header>
 
       <main className="max-w-7xl mx-auto p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -308,7 +348,8 @@ export default function AcademiquePage() {
 
             {filteredResources.length === 0 ? (
               <p className="text-sm text-slate-500 py-4 text-center">
-                Aucun document pour ce filtre. Soyez le premier à en partager un ci-dessous !
+                Aucun document pour ce filtre. Soyez le premier à en partager un
+                ci-dessous !
               </p>
             ) : (
               <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
@@ -326,8 +367,12 @@ export default function AcademiquePage() {
                         <span className="inline-block px-2 py-0.5 text-xs font-semibold rounded bg-blue-100 text-blue-700 mr-2">
                           {doc.level} • {doc.type}
                         </span>
-                        <span className="text-xs font-medium text-slate-500">{doc.module}</span>
-                        <h3 className="font-semibold text-slate-900 mt-1">{doc.title}</h3>
+                        <span className="text-xs font-medium text-slate-500">
+                          {doc.module}
+                        </span>
+                        <h3 className="font-semibold text-slate-900 mt-1">
+                          {doc.title}
+                        </h3>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         {doc.file_url && (
@@ -459,14 +504,27 @@ export default function AcademiquePage() {
               Signaler un changement d&apos;emploi du temps ou un cours annulé
             </h2>
             <form onSubmit={handlePostAlert} className="space-y-3">
-              <input
-                type="text"
-                required
-                placeholder="Objet (ex: Cours de Physique 1AP annulé demain)"
-                value={alertTitle}
-                onChange={(e) => setAlertTitle(e.target.value)}
-                className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm"
-              />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <input
+                  type="text"
+                  required
+                  placeholder="Objet (ex: Cours de Physique 1AP annulé demain)"
+                  value={alertTitle}
+                  onChange={(e) => setAlertTitle(e.target.value)}
+                  className="sm:col-span-2 rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm"
+                />
+                <select
+                  value={alertLevel}
+                  onChange={(e) => setAlertLevel(e.target.value)}
+                  className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="1AP">1AP</option>
+                  <option value="2AP">2AP</option>
+                  <option value="CI1">Cycle Ingénieur 1A</option>
+                  <option value="CI2">Cycle Ingénieur 2A</option>
+                  <option value="CI3">Cycle Ingénieur 3A</option>
+                </select>
+              </div>
               <input
                 type="text"
                 required
@@ -508,7 +566,9 @@ export default function AcademiquePage() {
                   type="button"
                   disabled={aiLoading}
                   onClick={() =>
-                    sendToAI("Explique-moi étape par étape la méthode pour résoudre ce document.")
+                    sendToAI(
+                      "Explique-moi étape par étape la méthode pour résoudre ce document."
+                    )
                   }
                   className="text-xs bg-white border border-blue-200 text-blue-700 px-2.5 py-1 rounded-lg hover:bg-blue-100 flex items-center gap-1 disabled:opacity-50"
                 >
@@ -534,13 +594,17 @@ export default function AcademiquePage() {
               {messages.map((m, idx) => (
                 <div
                   key={idx}
-                  className={`p-3 rounded-xl text-sm whitespace-pre-wrap ${
+                  className={`p-3 rounded-xl text-sm ${
                     m.role === "user"
-                      ? "bg-blue-600 text-white ml-8"
-                      : "bg-slate-100 text-slate-800 mr-8"
+                      ? "bg-blue-600 text-white ml-8 whitespace-pre-wrap"
+                      : "bg-slate-100 text-slate-800 mr-8 space-y-2 [&_h3]:font-bold [&_h3]:text-sm [&_h4]:font-semibold [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_hr]:my-2 [&_pre]:bg-slate-900 [&_pre]:text-slate-100 [&_pre]:p-2.5 [&_pre]:rounded-lg [&_pre]:overflow-x-auto [&_code]:text-xs"
                   }`}
                 >
-                  {m.text}
+                  {m.role === "user" ? (
+                    m.text
+                  ) : (
+                    <ReactMarkdown>{m.text}</ReactMarkdown>
+                  )}
                 </div>
               ))}
               {aiLoading && (
