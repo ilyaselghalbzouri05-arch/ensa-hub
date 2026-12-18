@@ -13,36 +13,77 @@ export default function LoginPage() {
   const [role, setRole] = useState("student_1ap");
   const [filiere, setFiliere] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setInfo(null);
     setLoading(true);
 
     try {
+      const cleanName = fullName.trim();
+      const cleanFiliere = filiere.trim() || "Cycle Préparatoire";
+
       if (isSignUp) {
         const { data, error: signUpError } = await supabase.auth.signUp({
-          email,
+          email: email.trim(),
           password,
+          options: {
+            data: {
+              full_name: cleanName,
+              role,
+              filiere: cleanFiliere,
+            },
+          },
         });
         if (signUpError) throw signUpError;
 
-        if (data.user) {
-          const { error: profileError } = await supabase.from("profiles").insert({
+        if (data.user && data.session) {
+          const { error: profileError } = await supabase.from("profiles").upsert({
             id: data.user.id,
-            full_name: fullName,
+            full_name: cleanName,
             role,
-            filiere: filiere || "Cycle Préparatoire",
+            filiere: cleanFiliere,
           });
           if (profileError) throw profileError;
+          router.push("/");
+          return;
         }
-      } else {
-        const { error: signInError } = await supabase.auth.signInWithPassword({
-          email,
+
+        setInfo(
+          "Compte créé. Vérifiez votre boîte mail pour confirmer votre adresse, puis connectez-vous."
+        );
+        setIsSignUp(false);
+        return;
+      }
+
+      const { data: signInData, error: signInError } =
+        await supabase.auth.signInWithPassword({
+          email: email.trim(),
           password,
         });
-        if (signInError) throw signInError;
+      if (signInError) throw signInError;
+
+      // Garantit qu'une ligne profil existe même pour un compte créé avant
+      if (signInData.user) {
+        const fallbackName =
+          signInData.user.user_metadata?.full_name ||
+          signInData.user.email?.split("@")[0] ||
+          "utilisateur";
+
+        await supabase
+          .from("profiles")
+          .upsert(
+            {
+              id: signInData.user.id,
+              full_name: fallbackName,
+              role: signInData.user.user_metadata?.role || "student_1ap",
+              filiere: signInData.user.user_metadata?.filiere || "Cycle Préparatoire",
+            },
+            { onConflict: "id", ignoreDuplicates: true }
+          );
       }
 
       router.push("/");
@@ -60,7 +101,9 @@ export default function LoginPage() {
           ENSA Tanger Hub
         </h1>
         <p className="text-sm text-slate-500 text-center mt-1 mb-6">
-          {isSignUp ? "Créer votre espace étudiant / enseignant" : "Connectez-vous à votre espace"}
+          {isSignUp
+            ? "Créer votre espace étudiant / enseignant"
+            : "Connectez-vous à votre espace"}
         </p>
 
         {error && (
@@ -69,11 +112,19 @@ export default function LoginPage() {
           </div>
         )}
 
+        {info && (
+          <div className="mb-4 p-3 rounded-lg bg-emerald-50 text-emerald-700 text-sm">
+            {info}
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="space-y-4">
           {isSignUp && (
             <>
               <div>
-                <label className="block text-sm font-medium text-slate-700">Nom complet</label>
+                <label className="block text-sm font-medium text-slate-700">
+                  Nom complet
+                </label>
                 <input
                   type="text"
                   required
@@ -85,7 +136,9 @@ export default function LoginPage() {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-slate-700">Statut / Niveau</label>
+                <label className="block text-sm font-medium text-slate-700">
+                  Statut / Niveau
+                </label>
                 <select
                   value={role}
                   onChange={(e) => setRole(e.target.value)}
@@ -99,7 +152,9 @@ export default function LoginPage() {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-slate-700">Filière (optionnel)</label>
+                <label className="block text-sm font-medium text-slate-700">
+                  Filière (optionnel)
+                </label>
                 <input
                   type="text"
                   value={filiere}
@@ -124,7 +179,9 @@ export default function LoginPage() {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-slate-700">Mot de passe</label>
+            <label className="block text-sm font-medium text-slate-700">
+              Mot de passe
+            </label>
             <input
               type="password"
               required
@@ -146,10 +203,16 @@ export default function LoginPage() {
 
         <button
           type="button"
-          onClick={() => setIsSignUp(!isSignUp)}
+          onClick={() => {
+            setError(null);
+            setInfo(null);
+            setIsSignUp(!isSignUp);
+          }}
           className="mt-4 w-full text-center text-sm text-blue-600 hover:underline"
         >
-          {isSignUp ? "Déjà inscrit ? Se connecter" : "Pas encore de compte ? Créer un compte"}
+          {isSignUp
+            ? "Déjà inscrit ? Se connecter"
+            : "Pas encore de compte ? Créer un compte"}
         </button>
       </div>
     </div>
