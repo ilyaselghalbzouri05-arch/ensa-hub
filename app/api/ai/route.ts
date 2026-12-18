@@ -25,12 +25,17 @@ export async function POST(req: NextRequest) {
     const { mode, prompt, documentContext, fileUrl } = body ?? {};
 
     if (typeof prompt !== "string" || !prompt.trim()) {
-      return NextResponse.json({ error: "Le champ prompt est requis." }, { status: 400 });
+      return NextResponse.json(
+        { error: "Le champ prompt est requis." },
+        { status: 400 }
+      );
     }
 
     const cleanPrompt = prompt.trim();
     const cleanContext =
-      typeof documentContext === "string" ? documentContext.trim().slice(0, 6000) : "";
+      typeof documentContext === "string"
+        ? documentContext.trim().slice(0, 6000)
+        : "";
     const cleanFileUrl = typeof fileUrl === "string" ? fileUrl.trim() : "";
 
     const parts: any[] = [{ text: cleanPrompt }];
@@ -38,7 +43,9 @@ export async function POST(req: NextRequest) {
 
     if (mode === "document" && cleanFileUrl) {
       try {
-        const res = await fetch(cleanFileUrl, { signal: AbortSignal.timeout(7000) });
+        const res = await fetch(cleanFileUrl, {
+          signal: AbortSignal.timeout(7000),
+        });
         if (res.ok) {
           const mimeType = (res.headers.get("content-type") || "application/pdf")
             .split(";")[0]
@@ -46,7 +53,10 @@ export async function POST(req: NextRequest) {
             .toLowerCase();
           const len = Number(res.headers.get("content-length") || 0);
 
-          if (ALLOWED_INLINE_MIMES.has(mimeType) && (!len || len <= MAX_INLINE_BYTES)) {
+          if (
+            ALLOWED_INLINE_MIMES.has(mimeType) &&
+            (!len || len <= MAX_INLINE_BYTES)
+          ) {
             const buf = Buffer.from(await res.arrayBuffer());
             if (buf.byteLength <= MAX_INLINE_BYTES) {
               parts.push({
@@ -57,16 +67,17 @@ export async function POST(req: NextRequest) {
           }
         }
       } catch {
-        // Si le téléchargement dépasse 7s, on continue avec le contexte texte
+        // Repli sur le contexte texte si le téléchargement échoue ou expire
       }
     }
 
     const systemInstruction =
       mode === "document"
-        ? `Tu es un tuteur pédagogique pour l'ENSA Tanger. Analyse le contenu du fichier joint si présent, sinon appuie-toi sur le contexte fourni. Réponds de façon claire, structurée et concise.\n\n${cleanContext || "Aucun résumé texte fourni."}`
+        ? `Tu es un tuteur pédagogique pour l'ENSA Tanger. Analyse le contenu du fichier joint si présent, sinon appuie-toi sur le contexte fourni. Réponds de façon claire, structurée et concise.\n\n${
+            cleanContext || "Aucun résumé texte fourni."
+          }`
         : `Tu es l'assistant virtuel officiel de l'ENSA Tanger. Réponds de manière précise et concise.`;
 
-    // Un seul modèle (pas de boucle multi-modèles qui provoque des 504)
     const modelName = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
     const ai = getGeminiClient();
 
@@ -103,7 +114,7 @@ export async function POST(req: NextRequest) {
         error:
           status === 429
             ? "Quota Gemini atteint. Réessayez dans quelques instants."
-            : "Impossible de générer une réponse pour le moment.",
+            : `Impossible de générer une réponse pour le moment (${rawMessage}).`,
         details: rawMessage,
       },
       { status }
