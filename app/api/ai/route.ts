@@ -5,6 +5,7 @@ export const maxDuration = 60;
 
 const MAX_INLINE_BYTES = 6 * 1024 * 1024;
 const CACHE_TTL_MS = 1000 * 60 * 60; // 1 heure
+const ROUTE_DEADLINE_MS = 25000; // Garde de la marge avant le timeout Vercel
 const ALLOWED_INLINE_MIMES = new Set([
   "application/pdf",
   "image/png",
@@ -51,7 +52,7 @@ function buildFallbackReply(mode: unknown, prompt: string, documentContext: unkn
   const ctx = typeof documentContext === "string" ? documentContext.trim() : "";
   if (mode === "document" && ctx) {
     return (
-      `Le quota Gemini est temporairement saturé, mais voici un appui direct sur ton document :\n\n` +
+      `Le quota ou le délai Gemini est temporairement saturé, mais voici un appui direct sur ton document :\n\n` +
       `- **Contexte retenu :** ${ctx.slice(0, 400)}${ctx.length > 400 ? "..." : ""}\n` +
       `- **Méthode conseillée pour « ${prompt.trim().slice(0, 80)} » :**\n` +
       `  1. Identifie les notions clés / mots-clés de la question.\n` +
@@ -60,12 +61,14 @@ function buildFallbackReply(mode: unknown, prompt: string, documentContext: unkn
     );
   }
   return (
-    `Le quota Gemini est temporairement atteint. Réessaie dans quelques instants, ou consulte directement ` +
+    `Le quota ou le délai Gemini est temporairement atteint. Réessaie dans quelques instants, ou consulte directement ` +
     `les ressources partagées (cours PHP, SQL notes) dans la colonne de gauche.`
   );
 }
 
 export async function POST(req: NextRequest) {
+  const startedAt = Date.now();
+
   try {
     let body: any;
     try {
@@ -144,6 +147,10 @@ export async function POST(req: NextRequest) {
     let lastError: any = null;
 
     for (const modelName of modelsToTry) {
+      if (Date.now() - startedAt > ROUTE_DEADLINE_MS) {
+        break;
+      }
+
       try {
         const response = await ai.models.generateContent({
           model: modelName,
@@ -167,8 +174,11 @@ export async function POST(req: NextRequest) {
           status === 429 ||
           status === 404 ||
           status === 503 ||
+          status === 504 ||
           msg.includes("429") ||
           msg.includes("404") ||
+          msg.includes("504") ||
+          msg.includes("timeout") ||
           msg.includes("not found");
         if (!retryable) throw err;
       }
@@ -176,12 +186,21 @@ export async function POST(req: NextRequest) {
 
     if (!reply) {
       const msg = String(lastError?.message || "");
-      if (lastError?.status === 429 || msg.includes("429")) {
+      const isQuotaOrTimeout =
+        lastError?.status === 429 ||
+        lastError?.status === 504 ||
+        msg.includes("429") ||
+        msg.includes("504") ||
+        msg.includes("timeout") ||
+        Date.now() - startedAt > ROUTE_DEADLINE_MS;
+
+      if (isQuotaOrTimeout) {
         return NextResponse.json({
           reply: buildFallbackReply(mode, cleanPrompt, cleanContext),
           degraded: true,
         });
       }
+
       return NextResponse.json(
         { error: "Aucune réponse textuelle retournée par le modèle." },
         { status: 502 }
