@@ -78,7 +78,7 @@ export async function POST(req: NextRequest) {
           }`
         : `Tu es l'assistant virtuel officiel de l'ENSA Tanger. Réponds de manière précise et concise.`;
 
-    const modelName = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+    const modelName = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
     const ai = getGeminiClient();
 
     const response = await ai.models.generateContent({
