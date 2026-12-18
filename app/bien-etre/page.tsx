@@ -24,6 +24,22 @@ const STRESS_LABELS: Record<number, { label: string; color: string }> = {
   5: { label: "5 — Surcharge / Besoin de soutien", color: "bg-red-100 text-red-800" },
 };
 
+const formatLogDate = (iso?: string) => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const day = d.toLocaleDateString("fr-FR", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  });
+  const time = d.toLocaleTimeString("fr-FR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return `${day} • ${time}`;
+};
+
 type AnonymousReply = {
   id: number | string;
   post_id: number | string;
@@ -34,7 +50,7 @@ type AnonymousReply = {
 export default function BienEtrePage() {
   const [user, setUser] = useState<any>(null);
 
-  // 1. Suivi du stress
+  // 1. Suivi du stress (strictement privé)
   const [stressLevel, setStressLevel] = useState<number>(3);
   const [stressNote, setStressNote] = useState("");
   const [logs, setLogs] = useState<any[]>([]);
@@ -72,7 +88,7 @@ export default function BienEtrePage() {
         .eq("user_id", authData.user.id)
         .order("created_at", { ascending: false })
         .limit(5);
-      setLogs(myLogs || []);
+      setLogs((myLogs || []).filter((l) => l.user_id === authData.user.id));
     } else {
       setUser(null);
       setLogs([]);
@@ -143,7 +159,8 @@ export default function BienEtrePage() {
       const { error } = await supabase
         .from("wellness_logs")
         .delete()
-        .eq("id", id);
+        .eq("id", id)
+        .eq("user_id", user.id);
       if (error) throw error;
       await fetchWellnessData();
     } catch (err: any) {
@@ -315,10 +332,13 @@ export default function BienEtrePage() {
 
           {/* Baromètre personnel du stress */}
           <section className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-            <h2 className="font-bold text-slate-800 flex items-center gap-2">
-              <HeartHandshake className="w-5 h-5 text-rose-600" />
-              Mon Baromètre de Stress (Confidentiel)
-            </h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-bold text-slate-800 flex items-center gap-2">
+                <HeartHandshake className="w-5 h-5 text-rose-600" />
+                Mon Baromètre de Stress (Confidentiel)
+              </h2>
+              <span className="text-[11px] text-slate-500">Visible uniquement par toi</span>
+            </div>
 
             <form onSubmit={handleSaveStress} className="space-y-3">
               <div>
@@ -357,7 +377,13 @@ export default function BienEtrePage() {
               </button>
             </form>
 
-            {logs.length > 0 && (
+            {!user && (
+              <p className="text-xs text-slate-500 pt-2 border-t border-slate-100">
+                Connecte-toi pour enregistrer et consulter ton historique privé.
+              </p>
+            )}
+
+            {user && logs.length > 0 && (
               <div className="pt-3 border-t border-slate-100 space-y-2">
                 <p className="text-xs font-semibold text-slate-500">Ton historique récent :</p>
                 {logs.map((l) => (
@@ -365,13 +391,18 @@ export default function BienEtrePage() {
                     key={l.id}
                     className="flex items-center justify-between gap-2 text-xs bg-slate-50 p-2.5 rounded-lg"
                   >
-                    <span
-                      className={`px-2 py-0.5 rounded font-semibold shrink-0 ${STRESS_LABELS[l.stress_level]?.color}`}
-                    >
-                      {STRESS_LABELS[l.stress_level]?.label}
-                    </span>
-                    <span className="text-slate-600 truncate flex-1">{l.note || "—"}</span>
-                    {user && l.user_id === user.id && (
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <span
+                        className={`px-2 py-0.5 rounded font-semibold shrink-0 ${STRESS_LABELS[l.stress_level]?.color}`}
+                      >
+                        {STRESS_LABELS[l.stress_level]?.label}
+                      </span>
+                      <span className="text-[11px] text-slate-400 shrink-0">
+                        {formatLogDate(l.created_at)}
+                      </span>
+                      <span className="text-slate-600 truncate">{l.note || "—"}</span>
+                    </div>
+                    {l.user_id === user.id && (
                       <button
                         type="button"
                         disabled={deletingLogId === l.id}
