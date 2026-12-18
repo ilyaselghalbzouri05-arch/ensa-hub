@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 
 function getGeminiClient() {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     throw new Error("GEMINI_API_KEY manquante dans les variables d'environnement.");
   }
@@ -11,7 +11,17 @@ function getGeminiClient() {
 
 export async function POST(req: NextRequest) {
   try {
-    const { mode, prompt, documentContext, fileUrl } = await req.json();
+    let body: any;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Corps de requête JSON invalide." },
+        { status: 400 }
+      );
+    }
+
+    const { mode, prompt, documentContext, fileUrl } = body ?? {};
 
     if (typeof prompt !== "string" || !prompt.trim()) {
       return NextResponse.json(
@@ -22,23 +32,25 @@ export async function POST(req: NextRequest) {
 
     const contextParts = [
       typeof documentContext === "string" && documentContext.trim()
-        ? documentContext.trim()
+        ? documentContext.trim().slice(0, 15000)
         : "",
       typeof fileUrl === "string" && fileUrl.trim()
         ? `URL du fichier joint : ${fileUrl.trim()}`
         : "",
     ].filter(Boolean);
 
-    const combinedContext = contextParts.join("\n");
+    const combinedContext = contextParts.join("\n\n");
 
     const systemInstruction =
       mode === "document"
         ? `Tu es un tuteur pédagogique pour les étudiants de l'ENSA Tanger. Tu analyses les documents fournis (TDs, anciens examens, cours), tu expliques étape par étape avec clarté et tu peux générer des exercices d'entraînement similaires.\n\n${combinedContext || "Aucun document sélectionné."}`
         : `Tu es l'assistant virtuel officiel de l'ENSA Tanger. Réponds de manière précise, concise et structurée aux questions fréquentes sur les procédures administratives, les attestations, les absences, les stages et la vie du campus.`;
 
+    const modelName = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
     const ai = getGeminiClient();
+
     const response = await ai.models.generateContent({
-      model: process.env.GEMINI_MODEL || "gemini-2.5-flash",
+      model: modelName,
       contents: prompt.trim(),
       config: {
         systemInstruction,
@@ -58,18 +70,30 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error("Erreur API Gemini:", error);
 
+    const rawMessage = error?.message || "Erreur inconnue";
     const status =
       typeof error?.status === "number"
         ? error.status
-        : error?.message?.includes("429")
+        : rawMessage.includes("429")
           ? 429
-          : 500;
+          : rawMessage.includes("API_KEY_INVALID") || rawMessage.includes("401")
+            ? 401
+            : rawMessage.includes("404") || rawMessage.includes("not found")
+              ? 404
+              : 500;
 
-    const message =
-      status === 429
-        ? "Quota ou limite de requêtes Gemini atteint. Réessayez dans quelques instants."
-        : "Impossible de générer une réponse pour le moment.";
+    let message = "Impossible de générer une réponse pour le moment.";
+    if (status === 429) {
+      message = "Quota ou limite de requêtes Gemini atteint. Réessayez dans quelques instants.";
+    } else if (status === 401 || status === 403) {
+      message = "Clé API Gemini invalide ou non autorisée.";
+    } else if (status === 404) {
+      message = "Modèle Gemini introuvable ou indisponible.";
+    }
 
-    return NextResponse.json({ error: message }, { status });
+    return NextResponse.json(
+      { error: message, details: rawMessage },
+      { status }
+    );
   }
 }
