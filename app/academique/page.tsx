@@ -15,6 +15,8 @@ import {
   Trash2,
 } from "lucide-react";
 
+type ChatMessage = { role: "user" | "ai"; text: string };
+
 export default function AcademiquePage() {
   const [user, setUser] = useState<any>(null);
   const [profile, setProfile] = useState<any>(null);
@@ -39,7 +41,7 @@ export default function AcademiquePage() {
   // États pour le Chatbot IA
   const [selectedDoc, setSelectedDoc] = useState<any>(null);
   const [chatInput, setChatInput] = useState("");
-  const [messages, setMessages] = useState<{ role: "user" | "ai"; text: string }[]>([
+  const [messages, setMessages] = useState<ChatMessage[]>([
     {
       role: "ai",
       text: "Bonjour ! Sélectionne un TD/Examen dans la liste ou colle un exercice, et demande-moi une explication détaillée ou de générer un exercice similaire pour t'entraîner.",
@@ -62,10 +64,14 @@ export default function AcademiquePage() {
       setProfile(null);
     }
 
-    const { data: docs } = await supabase
+    const { data: docs, error: docsError } = await supabase
       .from("academic_resources")
       .select("*")
       .order("created_at", { ascending: false });
+
+    if (docsError) {
+      console.error("Erreur chargement academic_resources:", docsError);
+    }
     setResources(docs || []);
   };
 
@@ -85,14 +91,24 @@ export default function AcademiquePage() {
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!requireAuth()) return;
+
+    const cleanTitle = title.trim();
+    const cleanModule = moduleName.trim();
+    if (!cleanTitle || !cleanModule) {
+      alert("Veuillez renseigner le titre et le module.");
+      return;
+    }
+
     setUploading(true);
 
     try {
       let publicUrl = "";
 
       if (file) {
-        const fileExt = file.name.split(".").pop();
-        const fileName = `${Date.now()}-${Math.random().toString(36).substring(2)}.${fileExt}`;
+        const rawExt = file.name.split(".").pop()?.toLowerCase() || "bin";
+        const safeExt = rawExt.replace(/[^a-z0-9]/g, "") || "bin";
+        const fileName = `${Date.now()}-${Math.random().toString(36).substring(2)}.${safeExt}`;
+
         const { error: uploadError } = await supabase.storage
           .from("academic-files")
           .upload(fileName, file);
@@ -102,12 +118,12 @@ export default function AcademiquePage() {
         const { data: urlData } = supabase.storage
           .from("academic-files")
           .getPublicUrl(fileName);
-        publicUrl = urlData.publicUrl;
+        publicUrl = urlData?.publicUrl || "";
       }
 
       const { error: insertError } = await supabase.from("academic_resources").insert({
-        title: title.trim(),
-        module: moduleName.trim(),
+        title: cleanTitle,
+        module: cleanModule,
         level,
         type: docType,
         file_url: publicUrl,
@@ -123,7 +139,7 @@ export default function AcademiquePage() {
       setFile(null);
       await fetchData();
     } catch (err: any) {
-      alert("Erreur lors du partage : " + err.message);
+      alert("Erreur lors du partage : " + (err?.message || "Erreur inconnue"));
     } finally {
       setUploading(false);
     }
@@ -147,7 +163,7 @@ export default function AcademiquePage() {
       }
       await fetchData();
     } catch (err: any) {
-      alert("Erreur suppression : " + err.message);
+      alert("Erreur suppression : " + (err?.message || "Erreur inconnue"));
     } finally {
       setDeletingDocId(null);
     }
@@ -170,20 +186,19 @@ export default function AcademiquePage() {
       setAlertMessage("");
       alert("Notification publiée avec succès !");
     } catch (err: any) {
-      alert("Erreur : " + err.message);
+      alert("Erreur : " + (err?.message || "Erreur inconnue"));
     } finally {
       setPostingAlert(false);
     }
   };
 
-  // Envoi d'une question au Chatbot Tuteur IA (avec document optionnel explicite)
+  // Envoi d'une question au Chatbot Tuteur IA (avec document + fileUrl)
   const sendToAI = async (customPrompt?: string, docOverride?: any) => {
     const question = (customPrompt ?? chatInput).trim();
     if (!question || aiLoading) return;
 
     const targetDoc = docOverride !== undefined ? docOverride : selectedDoc;
-    const newMessages = [...messages, { role: "user" as const, text: question }];
-    setMessages(newMessages);
+    setMessages((prev) => [...prev, { role: "user", text: question }]);
     if (!customPrompt) {
       setChatInput("");
     }
@@ -193,6 +208,11 @@ export default function AcademiquePage() {
       ? `Document sélectionné : ${targetDoc.title} (${targetDoc.type} - Module ${targetDoc.module}, Niveau ${targetDoc.level}). Contenu / Énoncé : ${targetDoc.content_summary || "Non renseigné"}`
       : "Aucun document spécifique sélectionné.";
 
+    const fileUrl =
+      typeof targetDoc?.file_url === "string" && targetDoc.file_url.trim()
+        ? targetDoc.file_url.trim()
+        : undefined;
+
     try {
       const res = await fetch("/api/ai", {
         method: "POST",
@@ -201,16 +221,20 @@ export default function AcademiquePage() {
           mode: "document",
           prompt: question,
           documentContext: context,
+          fileUrl,
         }),
       });
-      const data = await res.json();
-      setMessages([
-        ...newMessages,
-        { role: "ai", text: data.reply || data.error || "Erreur de réponse." },
-      ]);
+
+      const data = await res.json().catch(() => ({}));
+      const replyText =
+        res.ok
+          ? data.reply || "Aucune réponse reçue."
+          : data.error || data.reply || `Erreur API (${res.status}).`;
+
+      setMessages((prev) => [...prev, { role: "ai", text: replyText }]);
     } catch {
-      setMessages([
-        ...newMessages,
+      setMessages((prev) => [
+        ...prev,
         { role: "ai", text: "Erreur de connexion avec l'assistant IA." },
       ]);
     } finally {
@@ -291,10 +315,11 @@ export default function AcademiquePage() {
                 {filteredResources.map((doc) => (
                   <div
                     key={doc.id}
-                    className={`p-4 rounded-xl border transition ${selectedDoc?.id === doc.id
+                    className={`p-4 rounded-xl border transition ${
+                      selectedDoc?.id === doc.id
                         ? "border-blue-500 bg-blue-50/40"
                         : "border-slate-200 hover:border-blue-300"
-                      }`}
+                    }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -509,10 +534,11 @@ export default function AcademiquePage() {
               {messages.map((m, idx) => (
                 <div
                   key={idx}
-                  className={`p-3 rounded-xl text-sm whitespace-pre-wrap ${m.role === "user"
+                  className={`p-3 rounded-xl text-sm whitespace-pre-wrap ${
+                    m.role === "user"
                       ? "bg-blue-600 text-white ml-8"
                       : "bg-slate-100 text-slate-800 mr-8"
-                    }`}
+                  }`}
                 >
                   {m.text}
                 </div>
