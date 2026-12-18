@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
         ? `Tu es un tuteur pédagogique pour les étudiants de l'ENSA Tanger. Tu analyses les documents fournis (TDs, anciens examens, cours), tu expliques étape par étape avec clarté et tu peux générer des exercices d'entraînement similaires.\n\n${combinedContext || "Aucun document sélectionné."}`
         : `Tu es l'assistant virtuel officiel de l'ENSA Tanger. Réponds de manière précise, concise et structurée aux questions fréquentes sur les procédures administratives, les attestations, les absences, les stages et la vie du campus.`;
 
-    const modelName = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+    const modelName = process.env.GEMINI_MODEL?.trim() || "gemini-4-hydrogen";
     const ai = getGeminiClient();
 
     const response = await ai.models.generateContent({
