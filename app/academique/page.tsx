@@ -5,7 +5,7 @@ import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import { supabase } from "@/lib/supabase";
 import {
-  ArrowLeft,
+  ArrowLeft, 
   Upload,
   FileText,
   Bot,
