@@ -3,13 +3,23 @@ import { GoogleGenAI } from "@google/genai";
 
 export const maxDuration = 60;
 
-const MAX_INLINE_BYTES = 6 * 1024 * 1024; // 6 Mo max pour éviter les timeouts
+const MAX_INLINE_BYTES = 6 * 1024 * 1024;
+const CACHE_TTL_MS = 1000 * 60 * 60; // 1 heure
 const ALLOWED_INLINE_MIMES = new Set([
   "application/pdf",
   "image/png",
   "image/jpeg",
   "image/webp",
 ]);
+
+const DEFAULT_MODEL_CHAIN = [
+  "gemini-2.5-flash",
+  "gemini-2.0-flash",
+  "gemini-4-hydrogen",
+];
+
+type CacheEntry = { reply: string; expiresAt: number };
+const responseCache = new Map<string, CacheEntry>();
 
 function getGeminiClient() {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -24,7 +34,7 @@ function shouldAttachFile(mode: unknown, prompt: string, fileUrl: unknown): file
   if (mode !== "document") return false;
 
   const lower = prompt.toLowerCase();
-  const asksAboutDoc =
+  return (
     lower.includes("document") ||
     lower.includes("pdf") ||
     lower.includes("td") ||
@@ -33,9 +43,26 @@ function shouldAttachFile(mode: unknown, prompt: string, fileUrl: unknown): file
     lower.includes("explique") ||
     lower.includes("résum") ||
     lower.includes("cours") ||
-    lower.includes("fichier");
+    lower.includes("fichier")
+  );
+}
 
-  return asksAboutDoc;
+function buildFallbackReply(mode: unknown, prompt: string, documentContext: unknown) {
+  const ctx = typeof documentContext === "string" ? documentContext.trim() : "";
+  if (mode === "document" && ctx) {
+    return (
+      `Le quota Gemini est temporairement saturé, mais voici un appui direct sur ton document :\n\n` +
+      `- **Contexte retenu :** ${ctx.slice(0, 400)}${ctx.length > 400 ? "..." : ""}\n` +
+      `- **Méthode conseillée pour « ${prompt.trim().slice(0, 80)} » :**\n` +
+      `  1. Identifie les notions clés / mots-clés de la question.\n` +
+      `  2. Repère la définition ou la règle correspondante dans le PDF.\n` +
+      `  3. Refais un exemple court à la main avant de relancer l'IA dans 1–2 minutes.`
+    );
+  }
+  return (
+    `Le quota Gemini est temporairement atteint. Réessaie dans quelques instants, ou consulte directement ` +
+    `les ressources partagées (cours PHP, SQL notes) dans la colonne de gauche.`
+  );
 }
 
 export async function POST(req: NextRequest) {
@@ -44,93 +71,127 @@ export async function POST(req: NextRequest) {
     try {
       body = await req.json();
     } catch {
-      return NextResponse.json(
-        { error: "Corps de requête JSON invalide." },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: "Corps de requête JSON invalide." }, { status: 400 });
     }
 
     const { mode, prompt, documentContext, fileUrl } = body ?? {};
-
     if (typeof prompt !== "string" || !prompt.trim()) {
-      return NextResponse.json(
-        { error: "Le champ prompt est requis." },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: "Le champ prompt est requis." }, { status: 400 });
     }
 
     const cleanPrompt = prompt.trim();
-    const contextParts = [
-      typeof documentContext === "string" && documentContext.trim()
-        ? documentContext.trim().slice(0, 8000)
-        : "",
-      typeof fileUrl === "string" && fileUrl.trim()
-        ? `URL du fichier joint : ${fileUrl.trim()}`
-        : "",
-    ].filter(Boolean);
+    const cleanContext =
+      typeof documentContext === "string" ? documentContext.trim().slice(0, 8000) : "";
+    const cleanFileUrl = typeof fileUrl === "string" ? fileUrl.trim() : "";
 
-    const combinedContext = contextParts.join("\n\n");
+    const cacheKey = JSON.stringify({
+      mode: mode || "campus",
+      prompt: cleanPrompt.toLowerCase(),
+      ctx: cleanContext.slice(0, 500),
+      fileUrl: cleanFileUrl,
+    });
+
+    const cached = responseCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return NextResponse.json({ reply: cached.reply, cached: true });
+    }
+
+    const contextParts = [
+      cleanContext,
+      cleanFileUrl ? `URL du fichier joint : ${cleanFileUrl}` : "",
+    ].filter(Boolean);
 
     const systemInstruction =
       mode === "document"
-        ? `Tu es un tuteur pédagogique pour les étudiants de l'ENSA Tanger. Réponds de manière claire, structurée et concise (sans répétitions). Utilise du LaTeX valide ($...$ ou $$...$$) uniquement si nécessaire.\n\n${combinedContext || "Aucun document sélectionné."}`
+        ? `Tu es un tuteur pédagogique pour les étudiants de l'ENSA Tanger. Réponds de manière claire, structurée et concise (sans répétitions). Utilise du LaTeX valide ($...$ ou $$...$$) uniquement si nécessaire.\n\n${contextParts.join("\n\n") || "Aucun document sélectionné."}`
         : `Tu es l'assistant virtuel officiel de l'ENSA Tanger. Réponds de manière précise, concise et structurée aux questions fréquentes sur les procédures administratives, les attestations, les absences, les stages et la vie du campus.`;
 
-    const modelName = process.env.GEMINI_MODEL?.trim() || "gemini-4-hydrogen";
-    const ai = getGeminiClient();
     const parts: any[] = [{ text: cleanPrompt }];
 
-    if (shouldAttachFile(mode, cleanPrompt, fileUrl)) {
+    if (shouldAttachFile(mode, cleanPrompt, cleanFileUrl)) {
       try {
-        const fileRes = await fetch(fileUrl.trim(), {
-          signal: AbortSignal.timeout(8000),
-        });
+        const fileRes = await fetch(cleanFileUrl, { signal: AbortSignal.timeout(8000) });
         if (fileRes.ok) {
           const mimeType = (fileRes.headers.get("content-type") || "application/pdf")
             .split(";")[0]
             .trim()
             .toLowerCase();
-
           const contentLength = Number(fileRes.headers.get("content-length") || 0);
-          if (ALLOWED_INLINE_MIMES.has(mimeType) && (!contentLength || contentLength <= MAX_INLINE_BYTES)) {
+          if (
+            ALLOWED_INLINE_MIMES.has(mimeType) &&
+            (!contentLength || contentLength <= MAX_INLINE_BYTES)
+          ) {
             const buffer = Buffer.from(await fileRes.arrayBuffer());
             if (buffer.byteLength <= MAX_INLINE_BYTES) {
               parts.push({
-                inlineData: {
-                  data: buffer.toString("base64"),
-                  mimeType,
-                },
+                inlineData: { data: buffer.toString("base64"), mimeType },
               });
             }
           }
         }
       } catch {
-        // Si le téléchargement est lent ou échoue, on répond quand même avec le contexte texte
+        // On continue sans pièce jointe si le téléchargement est lent
       }
     }
 
-    const response = await ai.models.generateContent({
-      model: modelName,
-      contents: [{ role: "user", parts }],
-      config: {
-        systemInstruction,
-        temperature: 0.25,
-        maxOutputTokens: 1400,
-      },
-    });
+    const envModel = process.env.GEMINI_MODEL?.trim();
+    const modelsToTry = Array.from(
+      new Set([envModel, ...DEFAULT_MODEL_CHAIN].filter(Boolean) as string[])
+    );
 
-    const reply = response.text?.trim();
+    const ai = getGeminiClient();
+    let reply = "";
+    let lastError: any = null;
+
+    for (const modelName of modelsToTry) {
+      try {
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents: [{ role: "user", parts }],
+          config: {
+            systemInstruction,
+            temperature: 0.25,
+            maxOutputTokens: 1200,
+          },
+        });
+        const text = response.text?.trim();
+        if (text) {
+          reply = text;
+          break;
+        }
+      } catch (err: any) {
+        lastError = err;
+        const msg = String(err?.message || "");
+        const status = err?.status;
+        const retryable =
+          status === 429 ||
+          status === 404 ||
+          status === 503 ||
+          msg.includes("429") ||
+          msg.includes("404") ||
+          msg.includes("not found");
+        if (!retryable) throw err;
+      }
+    }
+
     if (!reply) {
+      const msg = String(lastError?.message || "");
+      if (lastError?.status === 429 || msg.includes("429")) {
+        return NextResponse.json({
+          reply: buildFallbackReply(mode, cleanPrompt, cleanContext),
+          degraded: true,
+        });
+      }
       return NextResponse.json(
         { error: "Aucune réponse textuelle retournée par le modèle." },
         { status: 502 }
       );
     }
 
+    responseCache.set(cacheKey, { reply, expiresAt: Date.now() + CACHE_TTL_MS });
     return NextResponse.json({ reply });
   } catch (error: any) {
     console.error("Erreur API Gemini:", error);
-
     const rawMessage = error?.message || "Erreur inconnue";
     const status =
       typeof error?.status === "number"
@@ -152,9 +213,6 @@ export async function POST(req: NextRequest) {
       message = "Modèle Gemini introuvable ou indisponible.";
     }
 
-    return NextResponse.json(
-      { error: message, details: rawMessage },
-      { status }
-    );
+    return NextResponse.json({ error: message, details: rawMessage }, { status });
   }
 }
