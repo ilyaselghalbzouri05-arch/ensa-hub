@@ -356,11 +356,10 @@ export default function AcademiquePage() {
                 {filteredResources.map((doc) => (
                   <div
                     key={doc.id}
-                    className={`p-4 rounded-xl border transition ${
-                      selectedDoc?.id === doc.id
+                    className={`p-4 rounded-xl border transition ${selectedDoc?.id === doc.id
                         ? "border-blue-500 bg-blue-50/40"
                         : "border-slate-200 hover:border-blue-300"
-                    }`}
+                      }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -594,11 +593,10 @@ export default function AcademiquePage() {
               {messages.map((m, idx) => (
                 <div
                   key={idx}
-                  className={`p-3 rounded-xl text-sm ${
-                    m.role === "user"
+                  className={`p-3 rounded-xl text-sm ${m.role === "user"
                       ? "bg-blue-600 text-white ml-8 whitespace-pre-wrap"
                       : "bg-slate-100 text-slate-800 mr-8 space-y-2 [&_h3]:font-bold [&_h3]:text-sm [&_h4]:font-semibold [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_hr]:my-2 [&_pre]:bg-slate-900 [&_pre]:text-slate-100 [&_pre]:p-2.5 [&_pre]:rounded-lg [&_pre]:overflow-x-auto [&_code]:text-xs"
-                  }`}
+                    }`}
                 >
                   {m.role === "user" ? (
                     m.text
