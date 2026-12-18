@@ -49,9 +49,25 @@ export async function POST(req: NextRequest) {
     const modelName = process.env.GEMINI_MODEL?.trim() || "gemini-4-hydrogen";
     const ai = getGeminiClient();
 
+    const parts: any[] = [{ text: prompt.trim() }];
+
+    if (typeof fileUrl === "string" && fileUrl.trim()) {
+      const fileRes = await fetch(fileUrl.trim());
+      if (fileRes.ok) {
+        const contentType = fileRes.headers.get("content-type") || "application/pdf";
+        const buffer = Buffer.from(await fileRes.arrayBuffer());
+        parts.push({
+          inlineData: {
+            data: buffer.toString("base64"),
+            mimeType: contentType.split(";")[0],
+          },
+        });
+      }
+    }
+
     const response = await ai.models.generateContent({
       model: modelName,
-      contents: prompt.trim(),
+      contents: [{ role: "user", parts }],
       config: {
         systemInstruction,
         temperature: 0.3,
