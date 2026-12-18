@@ -5,7 +5,7 @@ import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import { supabase } from "@/lib/supabase";
 import {
-  ArrowLeft, 
+  ArrowLeft,
   Upload,
   FileText,
   Bot,
@@ -50,10 +50,12 @@ export default function AcademiquePage() {
   const [deletingDocId, setDeletingDocId] = useState<string | number | null>(null);
 
   // États pour les alertes emploi du temps
+  const [announcements, setAnnouncements] = useState<any[]>([]);
   const [alertTitle, setAlertTitle] = useState("");
   const [alertMessage, setAlertMessage] = useState("");
   const [alertLevel, setAlertLevel] = useState("1AP");
   const [postingAlert, setPostingAlert] = useState(false);
+  const [deletingAnnouncementId, setDeletingAnnouncementId] = useState<string | number | null>(null);
 
   // États pour le Chatbot IA
   const [selectedDoc, setSelectedDoc] = useState<any>(null);
@@ -90,6 +92,16 @@ export default function AcademiquePage() {
       console.error("Erreur chargement academic_resources:", docsError);
     }
     setResources(docs || []);
+
+    const { data: alerts, error: alertsError } = await supabase
+      .from("announcements")
+      .select("*")
+      .order("created_at", { ascending: false });
+
+    if (alertsError) {
+      console.error("Erreur chargement announcements:", alertsError);
+    }
+    setAnnouncements(alerts || []);
   };
 
   useEffect(() => {
@@ -218,11 +230,32 @@ export default function AcademiquePage() {
       if (error) throw error;
       setAlertTitle("");
       setAlertMessage("");
+      await fetchData();
       alert("Notification publiée avec succès !");
     } catch (err: any) {
       alert("Erreur : " + (err?.message || "Erreur inconnue"));
     } finally {
       setPostingAlert(false);
+    }
+  };
+
+  // Supprimer une alerte emploi du temps
+  const handleDeleteAnnouncement = async (id: string | number) => {
+    if (!requireAuth()) return;
+    if (!window.confirm("Voulez-vous vraiment supprimer cette alerte ?")) return;
+
+    setDeletingAnnouncementId(id);
+    try {
+      const { error } = await supabase
+        .from("announcements")
+        .delete()
+        .eq("id", id);
+      if (error) throw error;
+      await fetchData();
+    } catch (err: any) {
+      alert("Erreur suppression : " + (err?.message || "Erreur inconnue"));
+    } finally {
+      setDeletingAnnouncementId(null);
     }
   };
 
@@ -288,6 +321,11 @@ export default function AcademiquePage() {
     filterLevel === "all"
       ? resources
       : resources.filter((r) => r.level === filterLevel);
+
+  const filteredAnnouncements =
+    filterLevel === "all"
+      ? announcements
+      : announcements.filter((a) => a.target_level === filterLevel);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -497,8 +535,8 @@ export default function AcademiquePage() {
           </section>
 
           {/* Publier une notification d'emploi du temps / cours annulé */}
-          <section className="bg-amber-50 p-6 rounded-2xl border border-amber-200">
-            <h2 className="font-bold text-amber-900 flex items-center gap-2 mb-3">
+          <section className="bg-amber-50 p-6 rounded-2xl border border-amber-200 space-y-4">
+            <h2 className="font-bold text-amber-900 flex items-center gap-2">
               <BellPlus className="w-5 h-5 text-amber-700" />
               Signaler un changement d&apos;emploi du temps ou un cours annulé
             </h2>
@@ -540,6 +578,42 @@ export default function AcademiquePage() {
                 {postingAlert ? "Publication..." : "Diffuser l'alerte"}
               </button>
             </form>
+
+            {filteredAnnouncements.length > 0 && (
+              <div className="pt-3 border-t border-amber-200 space-y-2">
+                <p className="text-xs font-semibold text-amber-900">
+                  Alertes récentes ({filteredAnnouncements.length})
+                </p>
+                {filteredAnnouncements.map((a) => (
+                  <div
+                    key={a.id}
+                    className="bg-white border border-amber-200 rounded-xl p-3 flex items-start justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <span className="inline-block px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold mr-2">
+                        {a.target_level}
+                      </span>
+                      <span className="font-semibold text-slate-900">
+                        {a.title}
+                      </span>
+                      <p className="text-slate-600 mt-1">{a.message}</p>
+                    </div>
+                    {user && (
+                      <button
+                        type="button"
+                        disabled={deletingAnnouncementId === a.id}
+                        onClick={() => handleDeleteAnnouncement(a.id)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-red-200 text-red-600 hover:bg-red-50 text-[11px] font-medium disabled:opacity-50 shrink-0"
+                        title="Supprimer cette alerte"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        {deletingAnnouncementId === a.id ? "..." : "Supprimer"}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
         </div>
 
