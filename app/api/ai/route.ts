@@ -1,12 +1,41 @@
 import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
+
 export const maxDuration = 60;
+
+const MAX_INLINE_BYTES = 6 * 1024 * 1024; // 6 Mo max pour éviter les timeouts
+const ALLOWED_INLINE_MIMES = new Set([
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+]);
+
 function getGeminiClient() {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     throw new Error("GEMINI_API_KEY manquante dans les variables d'environnement.");
   }
   return new GoogleGenAI({ apiKey });
+}
+
+function shouldAttachFile(mode: unknown, prompt: string, fileUrl: unknown): fileUrl is string {
+  if (typeof fileUrl !== "string" || !fileUrl.trim()) return false;
+  if (mode !== "document") return false;
+
+  const lower = prompt.toLowerCase();
+  const asksAboutDoc =
+    lower.includes("document") ||
+    lower.includes("pdf") ||
+    lower.includes("td") ||
+    lower.includes("examen") ||
+    lower.includes("exercice") ||
+    lower.includes("explique") ||
+    lower.includes("résum") ||
+    lower.includes("cours") ||
+    lower.includes("fichier");
+
+  return asksAboutDoc;
 }
 
 export async function POST(req: NextRequest) {
@@ -30,9 +59,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const cleanPrompt = prompt.trim();
     const contextParts = [
       typeof documentContext === "string" && documentContext.trim()
-        ? documentContext.trim().slice(0, 15000)
+        ? documentContext.trim().slice(0, 8000)
         : "",
       typeof fileUrl === "string" && fileUrl.trim()
         ? `URL du fichier joint : ${fileUrl.trim()}`
@@ -43,25 +73,39 @@ export async function POST(req: NextRequest) {
 
     const systemInstruction =
       mode === "document"
-        ? `Tu es un tuteur pédagogique pour les étudiants de l'ENSA Tanger. Tu analyses les documents fournis (TDs, anciens examens, cours), tu expliques étape par étape avec clarté et tu peux générer des exercices d'entraînement similaires.\n\n${combinedContext || "Aucun document sélectionné."}`
+        ? `Tu es un tuteur pédagogique pour les étudiants de l'ENSA Tanger. Réponds de manière claire, structurée et concise (sans répétitions). Utilise du LaTeX valide ($...$ ou $$...$$) uniquement si nécessaire.\n\n${combinedContext || "Aucun document sélectionné."}`
         : `Tu es l'assistant virtuel officiel de l'ENSA Tanger. Réponds de manière précise, concise et structurée aux questions fréquentes sur les procédures administratives, les attestations, les absences, les stages et la vie du campus.`;
 
     const modelName = process.env.GEMINI_MODEL?.trim() || "gemini-4-hydrogen";
     const ai = getGeminiClient();
+    const parts: any[] = [{ text: cleanPrompt }];
 
-    const parts: any[] = [{ text: prompt.trim() }];
-
-    if (typeof fileUrl === "string" && fileUrl.trim()) {
-      const fileRes = await fetch(fileUrl.trim());
-      if (fileRes.ok) {
-        const contentType = fileRes.headers.get("content-type") || "application/pdf";
-        const buffer = Buffer.from(await fileRes.arrayBuffer());
-        parts.push({
-          inlineData: {
-            data: buffer.toString("base64"),
-            mimeType: contentType.split(";")[0],
-          },
+    if (shouldAttachFile(mode, cleanPrompt, fileUrl)) {
+      try {
+        const fileRes = await fetch(fileUrl.trim(), {
+          signal: AbortSignal.timeout(8000),
         });
+        if (fileRes.ok) {
+          const mimeType = (fileRes.headers.get("content-type") || "application/pdf")
+            .split(";")[0]
+            .trim()
+            .toLowerCase();
+
+          const contentLength = Number(fileRes.headers.get("content-length") || 0);
+          if (ALLOWED_INLINE_MIMES.has(mimeType) && (!contentLength || contentLength <= MAX_INLINE_BYTES)) {
+            const buffer = Buffer.from(await fileRes.arrayBuffer());
+            if (buffer.byteLength <= MAX_INLINE_BYTES) {
+              parts.push({
+                inlineData: {
+                  data: buffer.toString("base64"),
+                  mimeType,
+                },
+              });
+            }
+          }
+        }
+      } catch {
+        // Si le téléchargement est lent ou échoue, on répond quand même avec le contexte texte
       }
     }
 
@@ -70,7 +114,8 @@ export async function POST(req: NextRequest) {
       contents: [{ role: "user", parts }],
       config: {
         systemInstruction,
-        temperature: 0.3,
+        temperature: 0.25,
+        maxOutputTokens: 1400,
       },
     });
 
