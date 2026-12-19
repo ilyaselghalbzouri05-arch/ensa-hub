@@ -138,7 +138,7 @@ export default function HomePage() {
               </h1>
               <p className="text-xs text-slate-500 truncate">
                 {displayName
-                  ? `Bienvenue, Étudiant ${displayName}`
+                  ? `Bienvenue, Étudiant/Étudiante ${displayName}`
                   : "Bienvenue, Étudiant"}
               </p>
             </div>
