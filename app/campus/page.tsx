@@ -40,6 +40,8 @@ export default function CampusPage() {
   const [hDesc, setHDesc] = useState("");
   const [hContact, setHContact] = useState("");
   const [hCoords, setHCoords] = useState<[number, number] | null>(null);
+  const [hLatInput, setHLatInput] = useState("");
+  const [hLonInput, setHLonInput] = useState("");
   const [pickingHousingCoords, setPickingHousingCoords] = useState(false);
   const [locatingHousing, setLocatingHousing] = useState(false);
   const [postingHousing, setPostingHousing] = useState(false);
@@ -77,6 +79,37 @@ export default function CampusPage() {
   useEffect(() => {
     fetchCampusData();
   }, []);
+
+  useEffect(() => {
+    if (hCoords) {
+      setHLatInput(String(hCoords[0]));
+      setHLonInput(String(hCoords[1]));
+    } else {
+      setHLatInput("");
+      setHLonInput("");
+    }
+  }, [hCoords]);
+
+  const applyManualCoords = (latStr: string, lonStr: string) => {
+    setHLatInput(latStr);
+    setHLonInput(lonStr);
+    const lat = Number(latStr);
+    const lon = Number(lonStr);
+    if (
+      latStr.trim() !== "" &&
+      lonStr.trim() !== "" &&
+      Number.isFinite(lat) &&
+      Number.isFinite(lon) &&
+      lat >= -90 &&
+      lat <= 90 &&
+      lon >= -180 &&
+      lon <= 180
+    ) {
+      setHCoords([Number(lat.toFixed(6)), Number(lon.toFixed(6))]);
+    } else if (latStr.trim() === "" && lonStr.trim() === "") {
+      setHCoords(null);
+    }
+  };
 
   // Conversion des annonces Supabase vers le format attendu par CampusMap
   const housingPins: HousingListingPin[] = useMemo(
@@ -155,6 +188,8 @@ export default function CampusPage() {
       setHDesc("");
       setHContact("");
       setHCoords(null);
+      setHLatInput("");
+      setHLonInput("");
       setPickingHousingCoords(false);
 
       if (data?.id) {
@@ -473,10 +508,28 @@ export default function CampusPage() {
                       </button>
                     )}
                   </div>
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="Latitude (ex: 35.7369)"
+                      value={hLatInput}
+                      onChange={(e) => applyManualCoords(e.target.value, hLonInput)}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="Longitude (ex: -5.8946)"
+                      value={hLonInput}
+                      onChange={(e) => applyManualCoords(hLatInput, e.target.value)}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
                   <p className="text-slate-600">
                     {hCoords
                       ? `Position exacte sélectionnée : ${hCoords[0]}, ${hCoords[1]}`
-                      : "Optionnel : indiquez la position exacte via la carte ou votre GPS (sinon estimation par quartier)."}
+                      : "Optionnel : indiquez la position exacte via la carte, votre GPS ou latitude/longitude."}
                   </p>
                 </div>
 
