@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  CornerDownRight,
 } from "lucide-react";
 
 const STRESS_LABELS: Record<number, { label: string; color: string }> = {
@@ -23,21 +24,49 @@ const STRESS_LABELS: Record<number, { label: string; color: string }> = {
   5: { label: "5 — Surcharge / Besoin de soutien", color: "bg-red-100 text-red-800" },
 };
 
+const formatLogDate = (iso?: string) => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const day = d.toLocaleDateString("fr-FR", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  });
+  const time = d.toLocaleTimeString("fr-FR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return `${day} • ${time}`;
+};
+
+type AnonymousReply = {
+  id: number | string;
+  post_id: number | string;
+  content: string;
+  created_at: string;
+};
+
 export default function BienEtrePage() {
   const [user, setUser] = useState<any>(null);
 
-  // 1. Suivi du stress
+  // 1. Suivi du stress (strictement privé)
   const [stressLevel, setStressLevel] = useState<number>(3);
   const [stressNote, setStressNote] = useState("");
   const [logs, setLogs] = useState<any[]>([]);
   const [savingLog, setSavingLog] = useState(false);
   const [deletingLogId, setDeletingLogId] = useState<string | number | null>(null);
 
-  // 2. Mur d'entraide anonyme
+  // 2. Mur d'entraide anonyme + réponses
   const [posts, setPosts] = useState<any[]>([]);
+  const [repliesByPost, setRepliesByPost] = useState<Record<string, AnonymousReply[]>>({});
+  const [openReplyPostId, setOpenReplyPostId] = useState<string | number | null>(null);
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [sendingReplyId, setSendingReplyId] = useState<string | number | null>(null);
   const [postCategory, setPostCategory] = useState("Motivation & Examens");
   const [postContent, setPostContent] = useState("");
   const [postingAnon, setPostingAnon] = useState(false);
+  const [deletingPostId, setDeletingPostId] = useState<string | number | null>(null);
 
   // 3. Chatbot FAQ Procédures ENSA
   const [faqInput, setFaqInput] = useState("");
@@ -59,7 +88,7 @@ export default function BienEtrePage() {
         .eq("user_id", authData.user.id)
         .order("created_at", { ascending: false })
         .limit(5);
-      setLogs(myLogs || []);
+      setLogs((myLogs || []).filter((l) => l.user_id === authData.user.id));
     } else {
       setUser(null);
       setLogs([]);
@@ -69,7 +98,27 @@ export default function BienEtrePage() {
       .from("anonymous_posts")
       .select("*")
       .order("created_at", { ascending: false });
-    setPosts(anonPosts || []);
+    const postList = anonPosts || [];
+    setPosts(postList);
+
+    if (postList.length > 0) {
+      const ids = postList.map((p) => p.id);
+      const { data: anonReplies } = await supabase
+        .from("anonymous_replies")
+        .select("*")
+        .in("post_id", ids)
+        .order("created_at", { ascending: true });
+
+      const grouped: Record<string, AnonymousReply[]> = {};
+      for (const r of anonReplies || []) {
+        const key = String(r.post_id);
+        if (!grouped[key]) grouped[key] = [];
+        grouped[key].push(r);
+      }
+      setRepliesByPost(grouped);
+    } else {
+      setRepliesByPost({});
+    }
   };
 
   useEffect(() => {
@@ -110,7 +159,8 @@ export default function BienEtrePage() {
       const { error } = await supabase
         .from("wellness_logs")
         .delete()
-        .eq("id", id);
+        .eq("id", id)
+        .eq("user_id", user.id);
       if (error) throw error;
       await fetchWellnessData();
     } catch (err: any) {
@@ -137,6 +187,53 @@ export default function BienEtrePage() {
       alert("Erreur : " + err.message);
     } finally {
       setPostingAnon(false);
+    }
+  };
+
+  // Publier une réponse anonyme sur un message
+  const handleSendReply = async (e: React.FormEvent, postId: string | number) => {
+    e.preventDefault();
+    const key = String(postId);
+    const text = (replyDrafts[key] || "").trim();
+    if (!text) return;
+
+    setSendingReplyId(postId);
+    try {
+      const { error } = await supabase.from("anonymous_replies").insert({
+        post_id: postId,
+        content: text,
+      });
+      if (error) throw error;
+      setReplyDrafts((prev) => ({ ...prev, [key]: "" }));
+      setOpenReplyPostId(null);
+      await fetchWellnessData();
+    } catch (err: any) {
+      alert("Erreur réponse : " + err.message);
+    } finally {
+      setSendingReplyId(null);
+    }
+  };
+
+  // Supprimer un message anonyme (modération / compte connecté)
+  const handleDeletePost = async (id: string | number) => {
+    if (!user) {
+      alert("Veuillez vous connecter pour supprimer un message.");
+      return;
+    }
+    if (!window.confirm("Voulez-vous vraiment supprimer ce message anonyme ?")) return;
+
+    setDeletingPostId(id);
+    try {
+      const { error } = await supabase
+        .from("anonymous_posts")
+        .delete()
+        .eq("id", id);
+      if (error) throw error;
+      await fetchWellnessData();
+    } catch (err: any) {
+      alert("Erreur suppression : " + err.message);
+    } finally {
+      setDeletingPostId(null);
     }
   };
 
@@ -235,10 +332,13 @@ export default function BienEtrePage() {
 
           {/* Baromètre personnel du stress */}
           <section className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-            <h2 className="font-bold text-slate-800 flex items-center gap-2">
-              <HeartHandshake className="w-5 h-5 text-rose-600" />
-              Mon Baromètre de Stress (Confidentiel)
-            </h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-bold text-slate-800 flex items-center gap-2">
+                <HeartHandshake className="w-5 h-5 text-rose-600" />
+                Mon Baromètre de Stress (Confidentiel)
+              </h2>
+              <span className="text-[11px] text-slate-500">Visible uniquement par toi</span>
+            </div>
 
             <form onSubmit={handleSaveStress} className="space-y-3">
               <div>
@@ -277,7 +377,13 @@ export default function BienEtrePage() {
               </button>
             </form>
 
-            {logs.length > 0 && (
+            {!user && (
+              <p className="text-xs text-slate-500 pt-2 border-t border-slate-100">
+                Connecte-toi pour enregistrer et consulter ton historique privé.
+              </p>
+            )}
+
+            {user && logs.length > 0 && (
               <div className="pt-3 border-t border-slate-100 space-y-2">
                 <p className="text-xs font-semibold text-slate-500">Ton historique récent :</p>
                 {logs.map((l) => (
@@ -285,13 +391,18 @@ export default function BienEtrePage() {
                     key={l.id}
                     className="flex items-center justify-between gap-2 text-xs bg-slate-50 p-2.5 rounded-lg"
                   >
-                    <span
-                      className={`px-2 py-0.5 rounded font-semibold shrink-0 ${STRESS_LABELS[l.stress_level]?.color}`}
-                    >
-                      {STRESS_LABELS[l.stress_level]?.label}
-                    </span>
-                    <span className="text-slate-600 truncate flex-1">{l.note || "—"}</span>
-                    {user && l.user_id === user.id && (
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <span
+                        className={`px-2 py-0.5 rounded font-semibold shrink-0 ${STRESS_LABELS[l.stress_level]?.color}`}
+                      >
+                        {STRESS_LABELS[l.stress_level]?.label}
+                      </span>
+                      <span className="text-[11px] text-slate-400 shrink-0">
+                        {formatLogDate(l.created_at)}
+                      </span>
+                      <span className="text-slate-600 truncate">{l.note || "—"}</span>
+                    </div>
+                    {l.user_id === user.id && (
                       <button
                         type="button"
                         disabled={deletingLogId === l.id}
@@ -334,6 +445,7 @@ export default function BienEtrePage() {
               <textarea
                 rows={2}
                 required
+                maxLength={400}
                 placeholder="Partage un conseil, un mot d'encouragement ou ce que tu traverses sans révéler ton identité..."
                 value={postContent}
                 onChange={(e) => setPostContent(e.target.value)}
@@ -348,15 +460,102 @@ export default function BienEtrePage() {
               </button>
             </form>
 
-            <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1 pt-2">
-              {posts.map((p) => (
-                <div key={p.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-                  <span className="inline-block px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-semibold mb-1.5">
-                    {p.category}
-                  </span>
-                  <p className="text-slate-800 text-sm leading-relaxed">{p.content}</p>
-                </div>
-              ))}
+            <div className="space-y-3 max-h-96 overflow-y-auto pr-1 pt-2">
+              {posts.map((p) => {
+                const key = String(p.id);
+                const postReplies = repliesByPost[key] || [];
+                const isReplyOpen = openReplyPostId === p.id;
+
+                return (
+                  <div
+                    key={p.id}
+                    className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-block px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-semibold">
+                        {p.category}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenReplyPostId(isReplyOpen ? null : p.id)
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-indigo-200 text-indigo-700 hover:bg-indigo-50 text-[11px] font-medium"
+                        >
+                          <CornerDownRight className="w-3 h-3" />
+                          Répondre ({postReplies.length})
+                        </button>
+                        {user && (
+                          <button
+                            type="button"
+                            disabled={deletingPostId === p.id}
+                            onClick={() => handleDeletePost(p.id)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-red-200 text-red-600 hover:bg-red-50 text-[11px] font-medium disabled:opacity-50 shrink-0"
+                            title="Supprimer ce message"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            {deletingPostId === p.id ? "..." : "Supprimer"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <p className="text-slate-800 text-sm leading-relaxed">{p.content}</p>
+
+                    {p.category === "Besoin d'encouragement" && (
+                      <p className="text-[11px] text-rose-700 bg-rose-50 border border-rose-100 rounded-lg px-2.5 py-1.5">
+                        Besoin d&apos;un soutien immédiat ? Cellule d&apos;Écoute ENSA (Bloc Admin) ou 141.
+                      </p>
+                    )}
+
+                    {postReplies.length > 0 && (
+                      <div className="pl-3 border-l-2 border-indigo-200 space-y-1.5">
+                        {postReplies.map((r) => (
+                          <div
+                            key={r.id}
+                            className="bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-700"
+                          >
+                            <span className="font-semibold text-indigo-700 mr-1.5">
+                              Anonyme :
+                            </span>
+                            {r.content}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {isReplyOpen && (
+                      <form
+                        onSubmit={(e) => handleSendReply(e, p.id)}
+                        className="flex gap-2 pt-1"
+                      >
+                        <input
+                          type="text"
+                          required
+                          maxLength={400}
+                          value={replyDrafts[key] || ""}
+                          onChange={(e) =>
+                            setReplyDrafts((prev) => ({
+                              ...prev,
+                              [key]: e.target.value,
+                            }))
+                          }
+                          placeholder="Écrire un mot de soutien anonyme..."
+                          className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                        />
+                        <button
+                          type="submit"
+                          disabled={sendingReplyId === p.id}
+                          className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 disabled:opacity-50"
+                        >
+                          {sendingReplyId === p.id ? "..." : "Envoyer"}
+                        </button>
+                      </form>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </section>
         </div>

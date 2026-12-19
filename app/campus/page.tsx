@@ -46,6 +46,7 @@ export default function CampusPage() {
   const [lContact, setLContact] = useState("");
   const [postingLost, setPostingLost] = useState(false);
   const [deletingLostId, setDeletingLostId] = useState<string | number | null>(null);
+  const [resolvingId, setResolvingId] = useState<string | number | null>(null);
 
   const fetchCampusData = async () => {
     const { data: authData } = await supabase.auth.getUser();
@@ -66,7 +67,7 @@ export default function CampusPage() {
 
   const requireAuth = () => {
     if (!user) {
-      alert("Veuillez vous connecter pour publier ou supprimer une annonce.");
+      alert("Veuillez vous connecter pour supprimer une annonce.");
       return false;
     }
     return true;
@@ -75,17 +76,18 @@ export default function CampusPage() {
   // Publier une annonce logement
   const handleAddHousing = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!requireAuth()) return;
     setPostingHousing(true);
     try {
-      const { error } = await supabase.from("housing_listings").insert({
+      const payload: Record<string, any> = {
         title: hTitle.trim(),
         price_dh: parseInt(hPrice, 10) || 0,
         location: hLocation.trim(),
         description: hDesc.trim(),
         contact_info: hContact.trim(),
-        author_id: user.id,
-      });
+      };
+      if (user?.id) payload.author_id = user.id;
+
+      const { error } = await supabase.from("housing_listings").insert(payload);
       if (error) throw error;
       setHTitle("");
       setHPrice("");
@@ -119,18 +121,19 @@ export default function CampusPage() {
   // Publier un objet perdu / trouvé
   const handleAddLostItem = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!requireAuth()) return;
     setPostingLost(true);
     try {
-      const { error } = await supabase.from("lost_and_found").insert({
+      const payload: Record<string, any> = {
         type: lType,
         title: lTitle.trim(),
         location: lLocation.trim(),
         description: lDesc.trim(),
         contact_info: lContact.trim(),
         status: "open",
-        author_id: user.id,
-      });
+      };
+      if (user?.id) payload.author_id = user.id;
+
+      const { error } = await supabase.from("lost_and_found").insert(payload);
       if (error) throw error;
       setLTitle("");
       setLLocation("");
@@ -162,16 +165,20 @@ export default function CampusPage() {
   };
 
   // Marquer un objet comme résolu / retrouvé
-  const handleResolveItem = async (id: string) => {
-    const { error } = await supabase
-      .from("lost_and_found")
-      .update({ status: "resolved" })
-      .eq("id", id);
-    if (error) {
-      alert("Erreur mise à jour : " + error.message);
-      return;
+  const handleResolveItem = async (id: string | number) => {
+    setResolvingId(id);
+    try {
+      const { error } = await supabase
+        .from("lost_and_found")
+        .update({ status: "resolved" })
+        .eq("id", id);
+      if (error) throw error;
+      await fetchCampusData();
+    } catch (err: any) {
+      alert("Erreur mise à jour : " + err.message);
+    } finally {
+      setResolvingId(null);
     }
-    await fetchCampusData();
   };
 
   return (
@@ -200,6 +207,9 @@ export default function CampusPage() {
             </p>
           </div>
         </div>
+        <span className="text-xs text-slate-500 hidden sm:inline">
+          {user ? `Connecté : ${user.email}` : "Mode invité (publication ouverte)"}
+        </span>
       </header>
 
       <main className="max-w-7xl mx-auto p-6 space-y-8">
@@ -350,20 +360,18 @@ export default function CampusPage() {
                   {lostItems.map((item) => (
                     <div
                       key={item.id}
-                      className={`p-4 rounded-xl border ${
-                        item.status === "resolved"
+                      className={`p-4 rounded-xl border ${item.status === "resolved"
                           ? "border-slate-200 bg-slate-50 opacity-70"
                           : "border-slate-200"
-                      }`}
+                        }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <span
-                            className={`inline-block px-2 py-0.5 text-xs font-semibold rounded mr-2 ${
-                              item.type === "lost"
+                            className={`inline-block px-2 py-0.5 text-xs font-semibold rounded mr-2 ${item.type === "lost"
                                 ? "bg-red-100 text-red-700"
                                 : "bg-blue-100 text-blue-700"
-                            }`}
+                              }`}
                           >
                             {item.type === "lost" ? "PERDU" : "TROUVÉ"}
                           </span>
@@ -379,10 +387,11 @@ export default function CampusPage() {
                           ) : (
                             <button
                               type="button"
+                              disabled={resolvingId === item.id}
                               onClick={() => handleResolveItem(item.id)}
-                              className="text-xs text-slate-500 hover:text-emerald-600 underline"
+                              className="text-xs text-slate-500 hover:text-emerald-600 underline disabled:opacity-50"
                             >
-                              Marquer retrouvé
+                              {resolvingId === item.id ? "..." : "Marquer retrouvé"}
                             </button>
                           )}
                           {user && item.author_id === user.id && (
