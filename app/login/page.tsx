@@ -98,7 +98,7 @@ export default function LoginPage() {
     <div className="min-h-screen flex items-center justify-center bg-slate-50 p-4">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-md p-8 border border-slate-100">
         <h1 className="text-2xl font-bold text-slate-900 text-center">
-          ENSA Tanger Hub
+          ENSA Tanger — Vie Étudiante & IA
         </h1>
         <p className="text-sm text-slate-500 text-center mt-1 mb-6">
           {isSignUp
