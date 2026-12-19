@@ -134,7 +134,7 @@ export default function HomePage() {
             />
             <div className="min-w-0">
               <h1 className="text-lg font-bold text-slate-900 truncate">
-                ENSA Tanger Hub
+                ENSA Tanger — Vie Étudiante & IA
               </h1>
               <p className="text-xs text-slate-500 truncate">
                 {displayName
