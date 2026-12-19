@@ -15,6 +15,8 @@ import {
   CheckCircle2,
   Trash2,
   Navigation,
+  Crosshair,
+  X,
 } from "lucide-react";
 
 const CampusMap = dynamic(() => import("@/components/CampusMap"), {
@@ -37,6 +39,9 @@ export default function CampusPage() {
   const [hLocation, setHLocation] = useState("Boukhalef (à 5 min de l'ENSA)");
   const [hDesc, setHDesc] = useState("");
   const [hContact, setHContact] = useState("");
+  const [hCoords, setHCoords] = useState<[number, number] | null>(null);
+  const [pickingHousingCoords, setPickingHousingCoords] = useState(false);
+  const [locatingHousing, setLocatingHousing] = useState(false);
   const [postingHousing, setPostingHousing] = useState(false);
   const [deletingHousingId, setDeletingHousingId] = useState<string | number | null>(null);
 
@@ -100,6 +105,29 @@ export default function CampusPage() {
     return true;
   };
 
+  const handleUseCurrentGpsForHousing = () => {
+    if (!navigator.geolocation) {
+      alert("La géolocalisation n'est pas supportée par ce navigateur.");
+      return;
+    }
+    setLocatingHousing(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setHCoords([
+          Number(pos.coords.latitude.toFixed(6)),
+          Number(pos.coords.longitude.toFixed(6)),
+        ]);
+        setPickingHousingCoords(false);
+        setLocatingHousing(false);
+      },
+      (err) => {
+        alert("Impossible de récupérer la position GPS : " + err.message);
+        setLocatingHousing(false);
+      },
+      { enableHighAccuracy: true, timeout: 12000 }
+    );
+  };
+
   // Publier une annonce logement
   const handleAddHousing = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -113,6 +141,7 @@ export default function CampusPage() {
         contact_info: hContact.trim(),
       };
       if (user?.id) payload.author_id = user.id;
+      if (hCoords) payload.coords = hCoords;
 
       const { data, error } = await supabase
         .from("housing_listings")
@@ -125,6 +154,8 @@ export default function CampusPage() {
       setHPrice("");
       setHDesc("");
       setHContact("");
+      setHCoords(null);
+      setPickingHousingCoords(false);
 
       if (data?.id) {
         setHousings((prev) => [data, ...prev]);
@@ -261,13 +292,19 @@ export default function CampusPage() {
               Carte Interactive — ENSA Tanger &amp; Alentours (Boukhalef)
             </h2>
             <span className="text-xs text-slate-500">
-              Repères BUS, logements (LOG) synchronisés et schéma des lignes
+              Bus sur la carte, logements (LOG) synchronisés et localisation exacte
             </span>
           </div>
           <CampusMap
             housingListings={housingPins}
             selectedHousingId={selectedHousingId}
             onSelectHousing={setSelectedHousingId}
+            draftCoords={hCoords}
+            pickingHousingCoords={pickingHousingCoords}
+            onPickHousingCoords={(coords) => {
+              setHCoords(coords);
+              setPickingHousingCoords(false);
+            }}
           />
         </section>
 
@@ -330,6 +367,12 @@ export default function CampusPage() {
                         <p className="text-xs text-emerald-700 font-medium mt-1">
                           📍 {h.location}
                         </p>
+                        {Array.isArray(h.coords) && h.coords.length === 2 && (
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            GPS exact : {Number(h.coords[0]).toFixed(5)},{" "}
+                            {Number(h.coords[1]).toFixed(5)}
+                          </p>
+                        )}
                         {h.description && (
                           <p className="text-xs text-slate-600 mt-1">{h.description}</p>
                         )}
@@ -392,6 +435,51 @@ export default function CampusPage() {
                   onChange={(e) => setHContact(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
+
+                {/* Localisation exacte du logement */}
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPickingHousingCoords((v) => !v)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-medium ${
+                        pickingHousingCoords
+                          ? "border-amber-400 bg-amber-50 text-amber-900"
+                          : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      <MapPin className="w-3.5 h-3.5" />
+                      {pickingHousingCoords
+                        ? "Cliquez sur la carte..."
+                        : "Choisir sur la carte"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={locatingHousing}
+                      onClick={handleUseCurrentGpsForHousing}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 font-medium disabled:opacity-50"
+                    >
+                      <Crosshair className="w-3.5 h-3.5" />
+                      {locatingHousing ? "GPS..." : "Ma position GPS"}
+                    </button>
+                    {hCoords && (
+                      <button
+                        type="button"
+                        onClick={() => setHCoords(null)}
+                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 font-medium"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        Effacer GPS
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-slate-600">
+                    {hCoords
+                      ? `Position exacte sélectionnée : ${hCoords[0]}, ${hCoords[1]}`
+                      : "Optionnel : indiquez la position exacte via la carte ou votre GPS (sinon estimation par quartier)."}
+                  </p>
+                </div>
+
                 <button
                   type="submit"
                   disabled={postingHousing}
