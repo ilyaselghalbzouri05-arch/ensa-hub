@@ -9,180 +9,231 @@ import {
   MapPin,
   Users,
   HeartHandshake,
-  Bell,
   Bot,
+  Bell,
   LogOut,
+  ArrowRight,
 } from "lucide-react";
 
-export default function HomeDashboard() {
+export default function HomePage() {
   const router = useRouter();
+  const [user, setUser] = useState<any>(null);
   const [profile, setProfile] = useState<any>(null);
   const [announcements, setAnnouncements] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const init = async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) {
-        router.push("/login");
-        return;
+    let active = true;
+
+    const loadHomeData = async () => {
+      try {
+        const { data: authData } = await supabase.auth.getUser();
+        if (!active) return;
+
+        const currentUser = authData.user ?? null;
+        setUser(currentUser);
+
+        if (currentUser) {
+          const { data: prof } = await supabase
+            .from("profiles")
+            .select("*")
+            .eq("id", currentUser.id)
+            .maybeSingle();
+          if (active) setProfile(prof);
+        } else if (active) {
+          setProfile(null);
+        }
+
+        const { data: alerts } = await supabase
+          .from("announcements")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .limit(3);
+        if (active) setAnnouncements(alerts || []);
+      } finally {
+        if (active) setLoading(false);
       }
-
-      const { data: prof } = await supabase
-        .from("profiles")
-        .select("*")
-        .eq("id", user.id)
-        .single();
-      setProfile(prof);
-
-      const { data: notes } = await supabase
-        .from("announcements")
-        .select("*")
-        .order("created_at", { ascending: false })
-        .limit(3);
-      setAnnouncements(notes || []);
-      setLoading(false);
     };
 
-    init();
-  }, [router]);
+    loadHomeData();
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
-    router.push("/login");
+    router.refresh();
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center text-slate-600">
-        Chargement de votre espace ENSA Hub...
-      </div>
-    );
-  }
+  const displayName =
+    profile?.full_name?.trim() ||
+    profile?.name?.trim() ||
+    user?.user_metadata?.full_name?.trim() ||
+    user?.user_metadata?.name?.trim() ||
+    user?.email?.split("@")[0]?.trim() ||
+    "";
+
+  const cards = [
+    {
+      href: "/academique",
+      title: "1. Académique & Assistant IA",
+      description:
+        "TDs, anciens examens, explication et génération d'exercices par IA, notifications de cours.",
+      icon: BookOpen,
+      iconBg: "bg-blue-50 text-blue-600",
+    },
+    {
+      href: "/campus",
+      title: "2. Vie de Campus & Logistique",
+      description:
+        "Carte interactive (salles, labos, bureaux), logements près de l'ENSA et objets perdus/trouvés.",
+      icon: MapPin,
+      iconBg: "bg-emerald-50 text-emerald-600",
+    },
+    {
+      href: "/communaute",
+      title: "3. Communauté, Clubs & Mentorat",
+      description:
+        "Contacter les profs/direction, parrainage 1AP–2AP, agenda des clubs et coéquipiers hackathons.",
+      icon: Users,
+      iconBg: "bg-violet-50 text-violet-600",
+    },
+    {
+      href: "/bien-etre",
+      title: "4. Bien-être, Entraide & FAQ École",
+      description:
+        "Suivi du stress, contacts d'aide psychologique, espace anonyme et assistant procédures ENSA.",
+      icon: HeartHandshake,
+      iconBg: "bg-rose-50 text-rose-600",
+    },
+  ];
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* Barre supérieure */}
-      <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-blue-700">ENSA Tanger Hub</h1>
-          <p className="text-xs text-slate-500">
-            Bienvenue, {profile?.full_name || "Étudiant"} ({profile?.filiere || profile?.role})
-          </p>
+      {/* Header */}
+      <header className="bg-white border-b border-slate-200 px-6 py-4">
+        <div className="max-w-6xl mx-auto flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src="/logo-ensa-tanger.png"
+              alt="Logo ENSA Tanger"
+              className="h-10 w-auto object-contain shrink-0"
+            />
+            <div className="min-w-0">
+              <h1 className="text-lg font-bold text-slate-900 truncate">
+                ENSA Tanger Hub
+              </h1>
+              <p className="text-xs text-slate-500 truncate">
+                {loading
+                  ? "Chargement..."
+                  : displayName
+                    ? `Bienvenue, Étudiant (${displayName})`
+                    : "Bienvenue, Étudiant"}
+              </p>
+            </div>
+          </div>
+
+          {user && (
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 text-sm text-slate-700 hover:bg-slate-100 shrink-0"
+            >
+              <LogOut className="w-4 h-4" />
+              Déconnexion
+            </button>
+          )}
         </div>
-        <button
-          onClick={handleLogout}
-          className="flex items-center gap-2 text-sm text-slate-600 hover:text-red-600"
-        >
-          <LogOut className="w-4 h-4" /> Déconnexion
-        </button>
       </header>
 
-      <main className="max-w-6xl mx-auto p-6 space-y-8">
-        {/* Bandeau Notifications Emploi du temps / Annulations */}
-        <section className="bg-amber-50 border border-amber-200 rounded-xl p-4">
-          <div className="flex items-center gap-2 font-semibold text-amber-900 mb-2">
-            <Bell className="w-5 h-5 text-amber-600" />
-            <span>Notifications & Changements d&apos;emploi du temps</span>
+      <main className="max-w-6xl mx-auto px-6 py-8 space-y-8">
+        {/* Notifications & Changements d'emploi du temps */}
+        <section className="bg-amber-50/90 border border-amber-200 rounded-2xl p-5">
+          <div className="flex items-center gap-2 font-semibold text-amber-950 mb-1.5">
+            <Bell className="w-4 h-4 text-amber-700" />
+            <h2>Notifications &amp; Changements d&apos;emploi du temps</h2>
           </div>
+
           {announcements.length === 0 ? (
-            <p className="text-sm text-amber-800">
+            <p className="text-sm text-amber-900/80">
               Aucune alerte de cours annulé ou de changement d&apos;emploi du temps pour le moment.
             </p>
           ) : (
-            <ul className="space-y-2">
-              {announcements.map((item) => (
-                <li key={item.id} className="text-sm bg-white p-3 rounded-lg border border-amber-100">
-                  <span className="font-semibold text-slate-900">{item.title} : </span>
-                  <span className="text-slate-700">{item.message}</span>
-                </li>
+            <div className="space-y-2 mt-2">
+              {announcements.map((a) => (
+                <div
+                  key={a.id}
+                  className="bg-white border border-amber-200 rounded-xl px-4 py-2.5 text-sm flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div>
+                    <span className="inline-block px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-xs font-semibold mr-2">
+                      {a.target_level}
+                    </span>
+                    <span className="font-semibold text-slate-900">{a.title}</span>
+                    {a.message && (
+                      <span className="text-slate-600 ml-2">— {a.message}</span>
+                    )}
+                  </div>
+                </div>
               ))}
-            </ul>
+            </div>
           )}
         </section>
 
-        {/* Les 4 Pôles de la plateforme */}
-        <section>
-          <h2 className="text-lg font-bold text-slate-800 mb-4">Explorer la plateforme</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <Link
-              href="/academique"
-              className="bg-white p-6 rounded-2xl border border-slate-200 hover:border-blue-500 transition shadow-sm flex items-start gap-4"
-            >
-              <div className="p-3 rounded-xl bg-blue-50 text-blue-600">
-                <BookOpen className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="font-bold text-slate-900">1. Académique & Assistant IA</h3>
-                <p className="text-sm text-slate-600 mt-1">
-                  TDs, anciens examens, explication et génération d&apos;exercices par IA, notifications de cours.
-                </p>
-              </div>
-            </Link>
-
-            <Link
-              href="/campus"
-              className="bg-white p-6 rounded-2xl border border-slate-200 hover:border-emerald-500 transition shadow-sm flex items-start gap-4"
-            >
-              <div className="p-3 rounded-xl bg-emerald-50 text-emerald-600">
-                <MapPin className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="font-bold text-slate-900">2. Vie de Campus & Logistique</h3>
-                <p className="text-sm text-slate-600 mt-1">
-                  Carte interactive (salles, labos, bureaux), logements près de l&apos;ENSA et objets perdus/trouvés.
-                </p>
-              </div>
-            </Link>
-
-            <Link
-              href="/communaute"
-              className="bg-white p-6 rounded-2xl border border-slate-200 hover:border-purple-500 transition shadow-sm flex items-start gap-4"
-            >
-              <div className="p-3 rounded-xl bg-purple-50 text-purple-600">
-                <Users className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="font-bold text-slate-900">3. Communauté, Clubs & Mentorat</h3>
-                <p className="text-sm text-slate-600 mt-1">
-                  Contacter les profs/direction, parrainage 1AP–2AP, agenda des clubs et coéquipiers hackathons.
-                </p>
-              </div>
-            </Link>
-
-            <Link
-              href="/bien-etre"
-              className="bg-white p-6 rounded-2xl border border-slate-200 hover:border-rose-500 transition shadow-sm flex items-start gap-4"
-            >
-              <div className="p-3 rounded-xl bg-rose-50 text-rose-600">
-                <HeartHandshake className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="font-bold text-slate-900">4. Bien-être, Entraide & FAQ École</h3>
-                <p className="text-sm text-slate-600 mt-1">
-                  Suivi du stress, contacts d&apos;aide psychologique, espace anonyme et assistant procédures ENSA.
-                </p>
-              </div>
-            </Link>
+        {/* Explorer la plateforme */}
+        <section className="space-y-4">
+          <h2 className="text-xl font-bold text-slate-900">Explorer la plateforme</h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {cards.map((card) => {
+              const Icon = card.icon;
+              return (
+                <Link
+                  key={card.href}
+                  href={card.href}
+                  className="group bg-white border border-slate-200 rounded-2xl p-6 shadow-sm hover:border-blue-300 hover:shadow transition flex items-start gap-4"
+                >
+                  <div
+                    className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${card.iconBg}`}
+                  >
+                    <Icon className="w-6 h-6" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-bold text-slate-900 group-hover:text-blue-700 transition">
+                      {card.title}
+                    </h3>
+                    <p className="text-sm text-slate-600 mt-1 leading-relaxed">
+                      {card.description}
+                    </p>
+                  </div>
+                </Link>
+              );
+            })}
           </div>
         </section>
 
-        {/* Accès rapide Chatbot Procédures */}
-        <section className="bg-blue-600 text-white rounded-2xl p-6 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <Bot className="w-10 h-10 shrink-0" />
+        {/* Bannière FAQ */}
+        <section className="bg-blue-600 text-white rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-4">
+            <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+              <Bot className="w-6 h-6" />
+            </div>
             <div>
-              <h3 className="font-bold text-lg">Une question sur les procédures de l&apos;ENSA ?</h3>
-              <p className="text-sm text-blue-100">
+              <h2 className="font-bold text-lg">
+                Une question sur les procédures de l&apos;ENSA ?
+              </h2>
+              <p className="text-sm text-blue-100 mt-0.5">
                 Attestations, stages, absences, règlement intérieur : demandez à l&apos;assistant administratif.
               </p>
             </div>
           </div>
           <Link
             href="/bien-etre"
-            className="px-5 py-2.5 bg-white text-blue-700 font-semibold rounded-xl text-sm hover:bg-blue-50 shrink-0"
+            className="inline-flex items-center justify-center gap-2 bg-white text-blue-700 font-semibold text-sm px-4 py-2.5 rounded-xl hover:bg-blue-50 shrink-0"
           >
             Ouvrir l&apos;assistant
+            <ArrowRight className="w-4 h-4" />
           </Link>
         </section>
       </main>
