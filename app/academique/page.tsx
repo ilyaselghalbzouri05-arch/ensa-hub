@@ -18,6 +18,21 @@ import {
 
 type ChatMessage = { role: "user" | "ai"; text: string };
 
+const ENGINEERING_LEVELS = ["CI1", "CI2", "CI3"] as const;
+
+const FILIERES_ENSA_TANGER = [
+  { value: "GINF", label: "GINF — Génie Informatique" },
+  { value: "GSR", label: "GSR — Génie Systèmes et Réseaux" },
+  { value: "GSEA", label: "GSEA — Génie des Systèmes Électroniques et Automatique" },
+  { value: "GIND", label: "GIND — Génie Industriel" },
+  { value: "G2EI", label: "G2EI — Génie Énergétique et Environnement Industriel" },
+  { value: "CSI", label: "CSI — Cybersecurity and Cyberintelligence" },
+] as const;
+
+function isEngineeringLevel(lvl: string): boolean {
+  return (ENGINEERING_LEVELS as readonly string[]).includes(lvl);
+}
+
 function extractStoragePathFromPublicUrl(
   publicUrl: string,
   bucketName: string
@@ -40,9 +55,11 @@ export default function AcademiquePage() {
   // États pour les documents (TDs / Examens)
   const [resources, setResources] = useState<any[]>([]);
   const [filterLevel, setFilterLevel] = useState("all");
+  const [filterFiliere, setFilterFiliere] = useState("all");
   const [title, setTitle] = useState("");
   const [moduleName, setModuleName] = useState("");
   const [level, setLevel] = useState("1AP");
+  const [filiere, setFiliere] = useState("");
   const [docType, setDocType] = useState("TD");
   const [summaryText, setSummaryText] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -128,6 +145,12 @@ export default function AcademiquePage() {
       return;
     }
 
+    const isEng = isEngineeringLevel(level);
+    if (isEng && !filiere) {
+      alert("Veuillez choisir la filière du cycle ingénieur.");
+      return;
+    }
+
     setUploading(true);
 
     try {
@@ -156,6 +179,7 @@ export default function AcademiquePage() {
         title: cleanTitle,
         module: cleanModule,
         level,
+        filiere: isEng ? filiere : null,
         type: docType,
         file_url: publicUrl,
         content_summary: summaryText.trim(),
@@ -166,6 +190,7 @@ export default function AcademiquePage() {
 
       setTitle("");
       setModuleName("");
+      setFiliere("");
       setSummaryText("");
       setFile(null);
       await fetchData();
@@ -271,8 +296,9 @@ export default function AcademiquePage() {
     }
     setAiLoading(true);
 
+    const filiereLabel = targetDoc?.filiere ? `, Filière ${targetDoc.filiere}` : "";
     const context = targetDoc
-      ? `Document sélectionné : ${targetDoc.title} (${targetDoc.type} - Module ${targetDoc.module}, Niveau ${targetDoc.level}). Contenu / Énoncé : ${targetDoc.content_summary || "Non renseigné"}`
+      ? `Document sélectionné : ${targetDoc.title} (${targetDoc.type} - Module ${targetDoc.module}, Niveau ${targetDoc.level}${filiereLabel}). Contenu / Énoncé : ${targetDoc.content_summary || "Non renseigné"}`
       : "Aucun document spécifique sélectionné.";
 
     const fileUrl =
@@ -317,15 +343,20 @@ export default function AcademiquePage() {
     );
   };
 
-  const filteredResources =
-    filterLevel === "all"
-      ? resources
-      : resources.filter((r) => r.level === filterLevel);
+  const filteredResources = resources.filter((r) => {
+    const matchesLevel = filterLevel === "all" || r.level === filterLevel;
+    const matchesFiliere =
+      filterFiliere === "all" || r.filiere === filterFiliere;
+    return matchesLevel && matchesFiliere;
+  });
 
   const filteredAnnouncements =
     filterLevel === "all"
       ? announcements
       : announcements.filter((a) => a.target_level === filterLevel);
+
+  const showFiliereFilter =
+    filterLevel === "all" || isEngineeringLevel(filterLevel);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -370,18 +401,44 @@ export default function AcademiquePage() {
                 <FileText className="w-5 h-5 text-blue-600" />
                 Ressources partagées ({filteredResources.length})
               </h2>
-              <select
-                value={filterLevel}
-                onChange={(e) => setFilterLevel(e.target.value)}
-                className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
-              >
-                <option value="all">Tous les niveaux</option>
-                <option value="1AP">1AP</option>
-                <option value="2AP">2AP</option>
-                <option value="CI1">Cycle Ingénieur 1A</option>
-                <option value="CI2">Cycle Ingénieur 2A</option>
-                <option value="CI3">Cycle Ingénieur 3A</option>
-              </select>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={filterLevel}
+                  onChange={(e) => {
+                    const nextLevel = e.target.value;
+                    setFilterLevel(nextLevel);
+                    if (
+                      nextLevel !== "all" &&
+                      !isEngineeringLevel(nextLevel)
+                    ) {
+                      setFilterFiliere("all");
+                    }
+                  }}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+                >
+                  <option value="all">Tous les niveaux</option>
+                  <option value="1AP">1AP</option>
+                  <option value="2AP">2AP</option>
+                  <option value="CI1">Cycle Ingénieur 1A</option>
+                  <option value="CI2">Cycle Ingénieur 2A</option>
+                  <option value="CI3">Cycle Ingénieur 3A</option>
+                </select>
+
+                {showFiliereFilter && (
+                  <select
+                    value={filterFiliere}
+                    onChange={(e) => setFilterFiliere(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+                  >
+                    <option value="all">Toutes les filières</option>
+                    {FILIERES_ENSA_TANGER.map((f) => (
+                      <option key={f.value} value={f.value}>
+                        {f.value}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
             </div>
 
             {filteredResources.length === 0 ? (
@@ -394,15 +451,17 @@ export default function AcademiquePage() {
                 {filteredResources.map((doc) => (
                   <div
                     key={doc.id}
-                    className={`p-4 rounded-xl border transition ${selectedDoc?.id === doc.id
+                    className={`p-4 rounded-xl border transition ${
+                      selectedDoc?.id === doc.id
                         ? "border-blue-500 bg-blue-50/40"
                         : "border-slate-200 hover:border-blue-300"
-                      }`}
+                    }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <span className="inline-block px-2 py-0.5 text-xs font-semibold rounded bg-blue-100 text-blue-700 mr-2">
-                          {doc.level} • {doc.type}
+                          {doc.level}
+                          {doc.filiere ? ` • ${doc.filiere}` : ""} • {doc.type}
                         </span>
                         <span className="text-xs font-medium text-slate-500">
                           {doc.module}
@@ -481,10 +540,16 @@ export default function AcademiquePage() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <select
                   value={level}
-                  onChange={(e) => setLevel(e.target.value)}
+                  onChange={(e) => {
+                    const nextLevel = e.target.value;
+                    setLevel(nextLevel);
+                    if (!isEngineeringLevel(nextLevel)) {
+                      setFiliere("");
+                    }
+                  }}
                   className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 >
                   <option value="1AP">1AP</option>
@@ -503,6 +568,24 @@ export default function AcademiquePage() {
                   <option value="Cours">Cours / Résumé</option>
                 </select>
               </div>
+
+              {isEngineeringLevel(level) && (
+                <div>
+                  <select
+                    required
+                    value={filiere}
+                    onChange={(e) => setFiliere(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                  >
+                    <option value="">Choisir la filière (Cycle Ingénieur)...</option>
+                    {FILIERES_ENSA_TANGER.map((f) => (
+                      <option key={f.value} value={f.value}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <textarea
                 rows={3}
@@ -667,10 +750,11 @@ export default function AcademiquePage() {
               {messages.map((m, idx) => (
                 <div
                   key={idx}
-                  className={`p-3 rounded-xl text-sm ${m.role === "user"
+                  className={`p-3 rounded-xl text-sm ${
+                    m.role === "user"
                       ? "bg-blue-600 text-white ml-8 whitespace-pre-wrap"
                       : "bg-slate-100 text-slate-800 mr-8 space-y-2 [&_h3]:font-bold [&_h3]:text-sm [&_h4]:font-semibold [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_hr]:my-2 [&_pre]:bg-slate-900 [&_pre]:text-slate-100 [&_pre]:p-2.5 [&_pre]:rounded-lg [&_pre]:overflow-x-auto [&_code]:text-xs"
-                    }`}
+                  }`}
                 >
                   {m.role === "user" ? (
                     m.text
