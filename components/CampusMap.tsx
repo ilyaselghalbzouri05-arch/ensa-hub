@@ -127,16 +127,17 @@ export default function CampusMap() {
 
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<"all" | Category>("all");
-  const [mapLayer, setMapLayer] = useState<"osm" | "satellite">("osm");
+  const [mapLayer, setMapLayer] = useState<"osm" | "satellite">("satellite");
 
   const [gpsActive, setGpsActive] = useState(false);
   const [followUser, setFollowUser] = useState(true);
   const [userPos, setUserPos] = useState<[number, number] | null>(null);
   const [accuracy, setAccuracy] = useState<number | null>(null);
-  const [gpsStatus, setGpsStatus] = useState("GPS inactif");
+  const [gpsStatus, setGpsStatus] = useState("GPS arrêté");
 
-  const [selectedId, setSelectedId] = useState<string>(CAMPUS_POINTS[0].id);
+  const [selectedId, setSelectedId] = useState<string>(CAMPUS_POINTS[1].id);
   const [profile, setProfile] = useState<"foot" | "driving">("foot");
+  const [routeEnabled, setRouteEnabled] = useState(true);
   const [routeCoords, setRouteCoords] = useState<[number, number][]>([]);
   const [routeSteps, setRouteSteps] = useState<RouteStep[]>([]);
   const [routeInfo, setRouteInfo] = useState<{ km: string; min: number } | null>(null);
@@ -173,6 +174,8 @@ export default function CampusMap() {
       watchIdRef.current = null;
     }
     setGpsActive(false);
+    setUserPos(null);
+    setAccuracy(null);
     setGpsStatus("GPS arrêté");
   };
 
@@ -222,6 +225,14 @@ export default function CampusMap() {
   );
 
   useEffect(() => {
+    if (!routeEnabled) {
+      setRouteCoords([]);
+      setRouteSteps([]);
+      setRouteInfo(null);
+      setShowSteps(false);
+      return;
+    }
+
     const dest = selectedPoint.coords;
     const controller = new AbortController();
 
@@ -270,11 +281,21 @@ export default function CampusMap() {
 
     fetchRoute();
     return () => controller.abort();
-  }, [origin, selectedPoint, profile]);
+  }, [routeEnabled, origin, selectedPoint, profile]);
 
-  const fitRoute = () => {
+  const showRoute = () => {
+    setRouteEnabled(true);
     setFocusTarget(null);
     setBoundsTarget([origin, selectedPoint.coords]);
+  };
+
+  const clearRoute = () => {
+    setRouteEnabled(false);
+    setBoundsTarget(null);
+    setRouteCoords([]);
+    setRouteSteps([]);
+    setRouteInfo(null);
+    setShowSteps(false);
   };
 
   const googleMapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${origin[0]},${origin[1]}&destination=${selectedPoint.coords[0]},${selectedPoint.coords[1]}&travelmode=${profile === "foot" ? "walking" : "driving"}`;
@@ -389,22 +410,32 @@ export default function CampusMap() {
 
           <button
             type="button"
-            onClick={fitRoute}
+            onClick={showRoute}
             className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
           >
             Voir trajet
           </button>
+
+          {routeEnabled && (
+            <button
+              type="button"
+              onClick={clearRoute}
+              className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 font-medium"
+            >
+              Effacer trajet
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-slate-600">
           <span>{gpsStatus}</span>
           <span>Vol d&apos;oiseau : {directDistanceM} m</span>
-          {routeInfo && (
+          {routeEnabled && routeInfo && (
             <span className="font-semibold text-blue-700">
               {routeInfo.km} km • ~{routeInfo.min} min
             </span>
           )}
-          {routeSteps.length > 0 && (
+          {routeEnabled && routeSteps.length > 0 && (
             <button
               type="button"
               onClick={() => setShowSteps((s) => !s)}
@@ -446,7 +477,7 @@ export default function CampusMap() {
 
           <MapController focusTarget={focusTarget} boundsTarget={boundsTarget} />
 
-          {routeCoords.length > 1 && (
+          {routeEnabled && routeCoords.length > 1 && (
             <Polyline
               positions={routeCoords}
               pathOptions={{ color: "#2563eb", weight: 4.5, opacity: 0.9 }}
@@ -487,7 +518,7 @@ export default function CampusMap() {
       </div>
 
       {/* Feuille de route optionnelle */}
-      {showSteps && routeSteps.length > 0 && (
+      {routeEnabled && showSteps && routeSteps.length > 0 && (
         <div className="bg-white border border-slate-200 rounded-xl p-3 text-xs space-y-1.5">
           <p className="font-semibold text-slate-800">
             Aperçu de l&apos;itinéraire vers {selectedPoint.name}
