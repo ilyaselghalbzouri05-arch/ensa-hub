@@ -31,18 +31,21 @@ export default function HomePage() {
         if (!active) return;
 
         const currentUser = authData.user ?? null;
+
+        // Redirection obligatoire si non connecté
+        if (!currentUser) {
+          router.replace("/login");
+          return;
+        }
+
         setUser(currentUser);
 
-        if (currentUser) {
-          const { data: prof } = await supabase
-            .from("profiles")
-            .select("*")
-            .eq("id", currentUser.id)
-            .maybeSingle();
-          if (active) setProfile(prof);
-        } else if (active) {
-          setProfile(null);
-        }
+        const { data: prof } = await supabase
+          .from("profiles")
+          .select("*")
+          .eq("id", currentUser.id)
+          .maybeSingle();
+        if (active) setProfile(prof);
 
         const { data: alerts } = await supabase
           .from("announcements")
@@ -60,12 +63,21 @@ export default function HomePage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [router]);
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
+    router.replace("/login");
     router.refresh();
   };
+
+  if (loading || !user) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-600">
+        Redirection vers la connexion...
+      </div>
+    );
+  }
 
   const displayName =
     profile?.full_name?.trim() ||
@@ -112,7 +124,6 @@ export default function HomePage() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* Header */}
       <header className="bg-white border-b border-slate-200 px-6 py-4">
         <div className="max-w-6xl mx-auto flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
@@ -126,30 +137,25 @@ export default function HomePage() {
                 ENSA Tanger Hub
               </h1>
               <p className="text-xs text-slate-500 truncate">
-                {loading
-                  ? "Chargement..."
-                  : displayName
-                    ? `Bienvenue, Étudiant (${displayName})`
-                    : "Bienvenue, Étudiant"}
+                {displayName
+                  ? `Bienvenue, Étudiant (${displayName})`
+                  : "Bienvenue, Étudiant"}
               </p>
             </div>
           </div>
 
-          {user && (
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 text-sm text-slate-700 hover:bg-slate-100 shrink-0"
-            >
-              <LogOut className="w-4 h-4" />
-              Déconnexion
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 text-sm text-slate-700 hover:bg-slate-100 shrink-0"
+          >
+            <LogOut className="w-4 h-4" />
+            Déconnexion
+          </button>
         </div>
       </header>
 
       <main className="max-w-6xl mx-auto px-6 py-8 space-y-8">
-        {/* Notifications & Changements d'emploi du temps */}
         <section className="bg-amber-50/90 border border-amber-200 rounded-2xl p-5">
           <div className="flex items-center gap-2 font-semibold text-amber-950 mb-1.5">
             <Bell className="w-4 h-4 text-amber-700" />
@@ -182,7 +188,6 @@ export default function HomePage() {
           )}
         </section>
 
-        {/* Explorer la plateforme */}
         <section className="space-y-4">
           <h2 className="text-xl font-bold text-slate-900">Explorer la plateforme</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -213,7 +218,6 @@ export default function HomePage() {
           </div>
         </section>
 
-        {/* Bannière FAQ */}
         <section className="bg-blue-600 text-white rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-4">
             <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
