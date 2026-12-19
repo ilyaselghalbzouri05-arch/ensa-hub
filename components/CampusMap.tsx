@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   MapContainer,
   TileLayer,
@@ -13,6 +13,21 @@ import {
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 
+type Category = "campus" | "logement" | "transport";
+
+type CampusPoint = {
+  id: string;
+  name: string;
+  category: Category;
+  desc: string;
+  coords: [number, number];
+};
+
+type RouteStep = {
+  instruction: string;
+  distanceM: number;
+};
+
 const defaultIcon = L.icon({
   iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
   iconRetinaUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
@@ -24,47 +39,53 @@ const defaultIcon = L.icon({
 
 const userIcon = L.divIcon({
   className: "user-gps-marker",
-  html: `<div style="width:16px;height:16px;border-radius:9999px;background:#2563eb;border:3px solid #ffffff;box-shadow:0 0 0 4px rgba(37,99,235,0.25);"></div>`,
+  html: `<div style="width:16px;height:16px;border-radius:9999px;background:#2563eb;border:3px solid #ffffff;box-shadow:0 0 0 5px rgba(37,99,235,0.28);"></div>`,
   iconSize: [16, 16],
   iconAnchor: [8, 8],
 });
 
-const CAMPUS_POINTS = [
+const CAMPUS_POINTS: CampusPoint[] = [
   {
     id: "entree",
     name: "ENSA Tanger — Entrée Principale & Administration",
+    category: "campus",
     desc: "Scolarité, direction, bureaux administratifs et amphithéâtres principaux.",
-    coords: [35.7374, -5.8944] as [number, number],
+    coords: [35.7374, -5.8944],
   },
   {
     id: "blocs",
     name: "Blocs Pédagogiques & Laboratoires (A, B, C)",
+    category: "campus",
     desc: "Salles de cours, salles TP Réseaux/Cybersécurité, Électronique et Informatique.",
-    coords: [35.7369, -5.8938] as [number, number],
+    coords: [35.7369, -5.8938],
   },
   {
     id: "biblio",
     name: "Bibliothèque & Espace Révision",
+    category: "campus",
     desc: "Emprunt d'ouvrages techniques, PFE et salles de travail calme.",
-    coords: [35.7377, -5.8949] as [number, number],
+    coords: [35.7377, -5.8949],
   },
   {
     id: "buvette",
     name: "Buvette & Espace Étudiant",
+    category: "campus",
     desc: "Restauration rapide, café et espace détente entre les séances.",
-    coords: [35.7371, -5.8951] as [number, number],
+    coords: [35.7371, -5.8951],
   },
   {
     id: "boukhalef",
     name: "Zone Résidences Étudiantes Boukhalef",
+    category: "logement",
     desc: "Quartier principal des logements étudiants et colocations à 5 min à pied.",
-    coords: [35.7395, -5.8915] as [number, number],
+    coords: [35.7395, -5.8915],
   },
   {
     id: "transport",
     name: "Arrêt Bus / Grands Taxis (Route de Rabat)",
+    category: "transport",
     desc: "Liaisons directes vers le centre-ville de Tanger, Ibn Battouta et la gare Tanger-Ville.",
-    coords: [35.7362, -5.8962] as [number, number],
+    coords: [35.7362, -5.8962],
   },
 ];
 
@@ -81,60 +102,132 @@ function distanceMeters(a: [number, number], b: [number, number]) {
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
-function RecenterControl({ target }: { target: [number, number] | null }) {
+function MapController({
+  focusTarget,
+  boundsTarget,
+}: {
+  focusTarget: [number, number] | null;
+  boundsTarget: [[number, number], [number, number]] | null;
+}) {
   const map = useMap();
+
   useEffect(() => {
-    if (target) {
-      map.flyTo(target, 16, { duration: 0.8 });
+    if (boundsTarget) {
+      map.fitBounds(boundsTarget, { padding: [45, 45], maxZoom: 17 });
+    } else if (focusTarget) {
+      map.flyTo(focusTarget, 16, { duration: 0.7 });
     }
-  }, [target, map]);
+  }, [focusTarget, boundsTarget, map]);
+
   return null;
 }
 
 export default function CampusMap() {
+  const watchIdRef = useRef<number | null>(null);
+
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState<"all" | Category>("all");
+  const [mapLayer, setMapLayer] = useState<"osm" | "satellite">("osm");
+
+  const [gpsActive, setGpsActive] = useState(false);
+  const [followUser, setFollowUser] = useState(true);
   const [userPos, setUserPos] = useState<[number, number] | null>(null);
   const [accuracy, setAccuracy] = useState<number | null>(null);
-  const [gpsStatus, setGpsStatus] = useState<string>("GPS inactif");
+  const [gpsStatus, setGpsStatus] = useState("GPS inactif");
+
   const [selectedId, setSelectedId] = useState<string>(CAMPUS_POINTS[0].id);
   const [profile, setProfile] = useState<"foot" | "driving">("foot");
   const [routeCoords, setRouteCoords] = useState<[number, number][]>([]);
+  const [routeSteps, setRouteSteps] = useState<RouteStep[]>([]);
   const [routeInfo, setRouteInfo] = useState<{ km: string; min: number } | null>(null);
-  const [flyTarget, setFlyTarget] = useState<[number, number] | null>(null);
+  const [showSteps, setShowSteps] = useState(false);
+
+  const [focusTarget, setFocusTarget] = useState<[number, number] | null>(null);
+  const [boundsTarget, setBoundsTarget] = useState<
+    [[number, number], [number, number]] | null
+  >(null);
+
+  const filteredPoints = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return CAMPUS_POINTS.filter((p) => {
+      const okCat = category === "all" || p.category === category;
+      const okQuery =
+        !q ||
+        p.name.toLowerCase().includes(q) ||
+        p.desc.toLowerCase().includes(q);
+      return okCat && okQuery;
+    });
+  }, [query, category]);
 
   const selectedPoint = useMemo(
-    () => CAMPUS_POINTS.find((p) => p.id === selectedId) || CAMPUS_POINTS[0],
-    [selectedId]
+    () =>
+      filteredPoints.find((p) => p.id === selectedId) ||
+      CAMPUS_POINTS.find((p) => p.id === selectedId) ||
+      CAMPUS_POINTS[0],
+    [filteredPoints, selectedId]
   );
 
-  const startGPS = () => {
+  const stopGPS = () => {
+    if (watchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    setGpsActive(false);
+    setGpsStatus("GPS arrêté");
+  };
+
+  const toggleGPS = () => {
+    if (gpsActive) {
+      stopGPS();
+      return;
+    }
     if (!navigator.geolocation) {
       setGpsStatus("GPS non supporté par ce navigateur.");
       return;
     }
+    setGpsActive(true);
     setGpsStatus("Recherche du signal GPS...");
-    const watchId = navigator.geolocation.watchPosition(
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
       (pos) => {
         const coords: [number, number] = [pos.coords.latitude, pos.coords.longitude];
         setUserPos(coords);
         setAccuracy(Math.round(pos.coords.accuracy));
         setGpsStatus(`GPS actif (±${Math.round(pos.coords.accuracy)} m)`);
+        if (followUser) {
+          setBoundsTarget(null);
+          setFocusTarget(coords);
+        }
       },
       (err) => {
-        setGpsStatus(`GPS refusé ou indisponible (${err.message})`);
+        setGpsActive(false);
+        setGpsStatus(`GPS indisponible (${err.message})`);
       },
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: 3000, timeout: 12000 }
     );
-    return () => navigator.geolocation.clearWatch(watchId);
   };
 
   useEffect(() => {
-    const origin = userPos || CAMPUS_POINTS[0].coords;
+    return () => {
+      if (watchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+      }
+    };
+  }, []);
+
+  const origin = userPos || CAMPUS_POINTS[0].coords;
+  const directDistanceM = useMemo(
+    () => Math.round(distanceMeters(origin, selectedPoint.coords)),
+    [origin, selectedPoint.coords]
+  );
+
+  useEffect(() => {
     const dest = selectedPoint.coords;
     const controller = new AbortController();
 
     const fetchRoute = async () => {
       try {
-        const url = `https://router.project-osrm.org/route/v1/${profile}/${origin[1]},${origin[0]};${dest[1]},${dest[0]}?overview=full&geometries=geojson`;
+        const url = `https://router.project-osrm.org/route/v1/${profile}/${origin[1]},${origin[0]};${dest[1]},${dest[0]}?overview=full&geometries=geojson&steps=true`;
         const res = await fetch(url, { signal: controller.signal });
         if (!res.ok) throw new Error("OSRM");
         const data = await res.json();
@@ -148,14 +241,27 @@ export default function CampusMap() {
             km: (route.distance / 1000).toFixed(2),
             min: Math.max(1, Math.round(route.duration / 60)),
           });
+
+          const rawSteps = route?.legs?.[0]?.steps || [];
+          const parsedSteps: RouteStep[] = rawSteps
+            .slice(0, 8)
+            .map((s: any) => ({
+              instruction:
+                s?.maneuver?.type === "arrive"
+                  ? "Arrivée à destination"
+                  : `${s?.maneuver?.type || "Continuer"} ${s?.name ? `sur ${s.name}` : ""}`.trim(),
+              distanceM: Math.round(s?.distance || 0),
+            }));
+          setRouteSteps(parsedSteps);
           return;
         }
       } catch {
-        // Fallback ligne droite si OSRM est indisponible
+        // Fallback ligne droite
       }
+      setRouteSteps([]);
       setRouteCoords([origin, dest]);
       const dist = distanceMeters(origin, dest);
-      const speed = profile === "foot" ? 80 : 500; // m/min approx
+      const speed = profile === "foot" ? 80 : 500;
       setRouteInfo({
         km: (dist / 1000).toFixed(2),
         min: Math.max(1, Math.round(dist / speed)),
@@ -164,60 +270,148 @@ export default function CampusMap() {
 
     fetchRoute();
     return () => controller.abort();
-  }, [userPos, selectedPoint, profile]);
+  }, [origin, selectedPoint, profile]);
 
-  const googleMapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${selectedPoint.coords[0]},${selectedPoint.coords[1]}&travelmode=${profile === "foot" ? "walking" : "driving"}`;
+  const fitRoute = () => {
+    setFocusTarget(null);
+    setBoundsTarget([origin, selectedPoint.coords]);
+  };
+
+  const googleMapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${origin[0]},${origin[1]}&destination=${selectedPoint.coords[0]},${selectedPoint.coords[1]}&travelmode=${profile === "foot" ? "walking" : "driving"}`;
 
   return (
     <div className="space-y-3">
+      {/* Barre de recherche & filtres */}
+      <div className="flex flex-wrap items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs">
+        <input
+          type="text"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Rechercher un lieu (TP, biblio, bus...)"
+          className="flex-1 min-w-[200px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-slate-800"
+        />
+        <div className="inline-flex rounded-lg border border-slate-300 bg-white overflow-hidden">
+          {(
+            [
+              ["all", "Tous"],
+              ["campus", "Campus"],
+              ["logement", "Logement"],
+              ["transport", "Transport"],
+            ] as const
+          ).map(([val, label]) => (
+            <button
+              key={val}
+              type="button"
+              onClick={() => setCategory(val)}
+              className={`px-2.5 py-1.5 ${
+                category === val ? "bg-blue-600 text-white" : "text-slate-700"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => setMapLayer((l) => (l === "osm" ? "satellite" : "osm"))}
+          className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 font-medium"
+        >
+          {mapLayer === "osm" ? "Vue Satellite" : "Vue Plan"}
+        </button>
+      </div>
+
+      {/* Contrôles GPS & itinéraire */}
       <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={startGPS}
-            className="px-3 py-1.5 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-700"
+            onClick={toggleGPS}
+            className={`px-3 py-1.5 rounded-lg text-white font-semibold ${
+              gpsActive
+                ? "bg-rose-600 hover:bg-rose-700"
+                : "bg-blue-600 hover:bg-blue-700"
+            }`}
           >
-            Activer mon GPS
+            {gpsActive ? "Arrêter le GPS" : "Activer mon GPS"}
           </button>
+
+          <button
+            type="button"
+            onClick={() => setFollowUser((f) => !f)}
+            className={`px-2.5 py-1.5 rounded-lg border ${
+              followUser
+                ? "border-blue-300 bg-blue-50 text-blue-700 font-medium"
+                : "border-slate-300 bg-white text-slate-700"
+            }`}
+          >
+            Suivi auto : {followUser ? "ON" : "OFF"}
+          </button>
+
           <select
-            value={selectedId}
+            value={selectedPoint.id}
             onChange={(e) => {
               setSelectedId(e.target.value);
               const pt = CAMPUS_POINTS.find((p) => p.id === e.target.value);
-              if (pt) setFlyTarget(pt.coords);
+              if (pt) {
+                setBoundsTarget(null);
+                setFocusTarget(pt.coords);
+              }
             }}
             className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-slate-800"
           >
-            {CAMPUS_POINTS.map((p) => (
+            {filteredPoints.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
               </option>
             ))}
           </select>
+
           <div className="inline-flex rounded-lg border border-slate-300 bg-white overflow-hidden">
             <button
               type="button"
               onClick={() => setProfile("foot")}
-              className={`px-2.5 py-1.5 ${profile === "foot" ? "bg-slate-900 text-white" : "text-slate-700"}`}
+              className={`px-2.5 py-1.5 ${
+                profile === "foot" ? "bg-slate-900 text-white" : "text-slate-700"
+              }`}
             >
               À pied
             </button>
             <button
               type="button"
               onClick={() => setProfile("driving")}
-              className={`px-2.5 py-1.5 ${profile === "driving" ? "bg-slate-900 text-white" : "text-slate-700"}`}
+              className={`px-2.5 py-1.5 ${
+                profile === "driving" ? "bg-slate-900 text-white" : "text-slate-700"
+              }`}
             >
               Voiture
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={fitRoute}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
+          >
+            Voir trajet
+          </button>
         </div>
 
-        <div className="flex items-center gap-3 text-slate-600">
+        <div className="flex flex-wrap items-center gap-3 text-slate-600">
           <span>{gpsStatus}</span>
+          <span>Vol d&apos;oiseau : {directDistanceM} m</span>
           {routeInfo && (
             <span className="font-semibold text-blue-700">
               {routeInfo.km} km • ~{routeInfo.min} min
             </span>
+          )}
+          {routeSteps.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowSteps((s) => !s)}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
+            >
+              {showSteps ? "Masquer étapes" : "Étapes"}
+            </button>
           )}
           <a
             href={googleMapsUrl}
@@ -230,23 +424,32 @@ export default function CampusMap() {
         </div>
       </div>
 
-      <div className="h-[400px] w-full rounded-xl overflow-hidden border border-slate-200 z-0 relative">
+      {/* Carte */}
+      <div className="h-[420px] w-full rounded-xl overflow-hidden border border-slate-200 z-0 relative">
         <MapContainer
           center={[35.7374, -5.8944]}
           zoom={16}
           scrollWheelZoom={true}
           className="h-full w-full"
         >
-          <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          />
-          <RecenterControl target={flyTarget} />
+          {mapLayer === "osm" ? (
+            <TileLayer
+              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+              url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+            />
+          ) : (
+            <TileLayer
+              attribution="Tiles &copy; Esri"
+              url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+            />
+          )}
+
+          <MapController focusTarget={focusTarget} boundsTarget={boundsTarget} />
 
           {routeCoords.length > 1 && (
             <Polyline
               positions={routeCoords}
-              pathOptions={{ color: "#2563eb", weight: 4, opacity: 0.85 }}
+              pathOptions={{ color: "#2563eb", weight: 4.5, opacity: 0.9 }}
             />
           )}
 
@@ -265,7 +468,7 @@ export default function CampusMap() {
             </>
           )}
 
-          {CAMPUS_POINTS.map((point) => (
+          {filteredPoints.map((point) => (
             <Marker
               key={point.id}
               position={point.coords}
@@ -282,6 +485,23 @@ export default function CampusMap() {
           ))}
         </MapContainer>
       </div>
+
+      {/* Feuille de route optionnelle */}
+      {showSteps && routeSteps.length > 0 && (
+        <div className="bg-white border border-slate-200 rounded-xl p-3 text-xs space-y-1.5">
+          <p className="font-semibold text-slate-800">
+            Aperçu de l&apos;itinéraire vers {selectedPoint.name}
+          </p>
+          <ol className="list-decimal pl-5 text-slate-600 space-y-1">
+            {routeSteps.map((step, i) => (
+              <li key={i}>
+                {step.instruction}{" "}
+                <span className="text-slate-400">({step.distanceM} m)</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
     </div>
   );
 }
