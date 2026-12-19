@@ -59,11 +59,11 @@ type CampusMapProps = {
 
 const BUS_LINES_BY_STOP: Record<string, string[]> = {
   "boukhalef cite universitaire": ["L1", "L1B", "L2", "L20", "L21", "L30", "LI19"],
-  "boukhalef": ["L1", "L1B", "L2", "L20", "L21", "L30", "LI19"],
+  boukhalef: ["L1", "L1B", "L2", "L20", "L21", "L30", "LI19"],
   "gare ferroviaire": ["AE", "L2", "L13", "L20B", "L30", "LI9", "LI18"],
-  "iberia": ["L2", "L3", "L4", "L5", "L6", "L7", "L12", "L18"],
-  "castilla": ["L2A", "L16", "L26"],
-  "dradeb": ["L9A", "L10", "L11", "L21"],
+  iberia: ["L2", "L3", "L4", "L5", "L6", "L7", "L12", "L18"],
+  castilla: ["L2A", "L16", "L26"],
+  dradeb: ["L9A", "L10", "L11", "L21"],
 };
 
 function normalizeStopName(name?: string) {
@@ -516,39 +516,53 @@ export default function CampusMap({
     const dest = selectedPoint.coords;
     const controller = new AbortController();
     const fetchRoute = async () => {
+      const osrmProfile = profile === "foot" ? "walking" : "driving";
+      let distMeters = distanceMeters(origin, dest);
+      let coords: [number, number][] = [origin, dest];
+      let steps: RouteStep[] = [];
+      let osrmDurationSec: number | null = null;
+
       try {
-        const url = `https://router.project-osrm.org/route/v1/${profile}/${origin[1]},${origin[0]};${dest[1]},${dest[0]}?overview=full&geometries=geojson&steps=true`;
+        const url = `https://router.project-osrm.org/route/v1/${osrmProfile}/${origin[1]},${origin[0]};${dest[1]},${dest[0]}?overview=full&geometries=geojson&steps=true`;
         const res = await fetch(url, { signal: controller.signal });
-        if (!res.ok) throw new Error("OSRM");
-        const data = await res.json();
-        const route = data?.routes?.[0];
-        if (route?.geometry?.coordinates?.length) {
-          setRouteCoords(
-            route.geometry.coordinates.map((c: [number, number]) => [c[1], c[0]])
-          );
-          setRouteInfo({
-            km: (route.distance / 1000).toFixed(2),
-            min: Math.max(1, Math.round(route.duration / 60)),
-          });
-          const rawSteps = route?.legs?.[0]?.steps || [];
-          setRouteSteps(
-            rawSteps.slice(0, 8).map((s: any) => ({
+        if (res.ok) {
+          const data = await res.json();
+          const route = data?.routes?.[0];
+          if (route?.geometry?.coordinates?.length) {
+            coords = route.geometry.coordinates.map(
+              (c: [number, number]) => [c[1], c[0]]
+            );
+            distMeters = Number(route.distance) || distMeters;
+            osrmDurationSec = Number(route.duration) || null;
+            const rawSteps = route?.legs?.[0]?.steps || [];
+            steps = rawSteps.slice(0, 8).map((s: any) => ({
               instruction:
                 s?.maneuver?.type === "arrive"
                   ? "Arrivée à destination"
                   : `${s?.maneuver?.type || "Continuer"} ${s?.name ? `sur ${s.name}` : ""}`.trim(),
               distanceM: Math.round(s?.distance || 0),
-            }))
-          );
-          return;
+            }));
+          }
         }
-      } catch {}
-      const dist = distanceMeters(origin, dest);
-      setRouteCoords([origin, dest]);
-      setRouteSteps([]);
+      } catch {
+        // Repli sur distance à vol d'oiseau
+      }
+
+      const distKm = distMeters / 1000;
+      const walkSpeedKmh = 4.8; // ~19 min pour 1,51 km
+      const durationMin =
+        profile === "foot"
+          ? Math.max(1, Math.round((distKm / walkSpeedKmh) * 60))
+          : Math.max(
+              1,
+              Math.round(osrmDurationSec ? osrmDurationSec / 60 : distMeters / 500)
+            );
+
+      setRouteCoords(coords);
+      setRouteSteps(steps);
       setRouteInfo({
-        km: (dist / 1000).toFixed(2),
-        min: Math.max(1, Math.round(dist / (profile === "foot" ? 80 : 500))),
+        km: distKm.toFixed(2),
+        min: durationMin,
       });
     };
     fetchRoute();
