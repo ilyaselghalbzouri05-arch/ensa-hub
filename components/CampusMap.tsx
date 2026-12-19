@@ -21,6 +21,8 @@ type CampusPoint = {
   category: Category;
   desc: string;
   coords: [number, number];
+  buses?: string[];
+  busesIndicative?: boolean;
 };
 
 type RouteStep = {
@@ -79,13 +81,17 @@ const CAMPUS_POINTS: CampusPoint[] = [
     category: "logement",
     desc: "Quartier principal des logements étudiants et colocations à 5 min à pied.",
     coords: [35.7395, -5.8915],
+    buses: ["L21"],
+    busesIndicative: true,
   },
   {
     id: "transport",
     name: "Arrêt Bus / Grands Taxis (Route de Rabat)",
     category: "transport",
-    desc: "Liaisons directes vers le centre-ville de Tanger, Ibn Battouta et la gare Tanger-Ville.",
+    desc: "Liaisons indicatives vers Boukhalef, le centre-ville et la gare (à vérifier sur place).",
     coords: [35.7362, -5.8962],
+    buses: ["L2", "L20", "L30"],
+    busesIndicative: true,
   },
 ];
 
@@ -152,10 +158,12 @@ export default function CampusMap() {
     const q = query.trim().toLowerCase();
     return CAMPUS_POINTS.filter((p) => {
       const okCat = category === "all" || p.category === category;
+      const busMatch = (p.buses || []).some((b) => b.toLowerCase().includes(q));
       const okQuery =
         !q ||
         p.name.toLowerCase().includes(q) ||
-        p.desc.toLowerCase().includes(q);
+        p.desc.toLowerCase().includes(q) ||
+        busMatch;
       return okCat && okQuery;
     });
   }, [query, category]);
@@ -308,7 +316,7 @@ export default function CampusMap() {
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Rechercher un lieu (TP, biblio, bus...)"
+          placeholder="Rechercher un lieu, TP, bus (ex: L21)..."
           className="flex-1 min-w-[200px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-slate-800"
         />
         <div className="inline-flex rounded-lg border border-slate-300 bg-white overflow-hidden">
@@ -455,6 +463,37 @@ export default function CampusMap() {
         </div>
       </div>
 
+      {/* Fiche du lieu sélectionné & lignes de bus */}
+      {selectedPoint.buses && selectedPoint.buses.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-semibold text-slate-700">Lignes de bus :</span>
+            {selectedPoint.buses.map((bus) => (
+              <span
+                key={bus}
+                className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-semibold"
+              >
+                Bus {bus}
+              </span>
+            ))}
+          </div>
+          {selectedPoint.busesIndicative && (
+            <span className="text-[11px] text-slate-500">
+              Indicatif — vérifier sur{" "}
+              <a
+                href="https://www.alsa.ma/user-corner"
+                target="_blank"
+                rel="noreferrer"
+                className="underline hover:text-slate-700"
+              >
+                ALSA
+              </a>{" "}
+              ou le panneau de l&apos;arrêt
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Carte */}
       <div className="h-[420px] w-full rounded-xl overflow-hidden border border-slate-200 z-0 relative">
         <MapContainer
@@ -510,6 +549,18 @@ export default function CampusMap() {
                 <div className="text-xs">
                   <p className="font-bold text-slate-900">{point.name}</p>
                   <p className="text-slate-600 mt-1">{point.desc}</p>
+                  {point.buses && point.buses.length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-2">
+                      {point.buses.map((bus) => (
+                        <span
+                          key={bus}
+                          className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-semibold text-[10px]"
+                        >
+                          Bus {bus}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </Popup>
             </Marker>
