@@ -38,7 +38,15 @@ type BusTileStop = {
   id: string;
   label: string;
   buses: string[];
-  coords?: [number, number]; // Laisser undefined tant que non vérifié
+  coords?: [number, number];
+};
+
+type OsmBusStop = {
+  osm_id: string | number;
+  name?: string;
+  lat: number | string;
+  lon: number | string;
+  ref?: string;
 };
 
 type RouteStep = {
@@ -67,6 +75,14 @@ const housingIcon = L.divIcon({
   iconSize: [28, 28],
   iconAnchor: [14, 14],
   popupAnchor: [0, -14],
+});
+
+const busStopIcon = L.divIcon({
+  className: "osm-bus-stop-marker",
+  html: `<div style="display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:4px;background:#0f172a;color:#38bdf8;border:1.5px solid #38bdf8;font-size:10px;font-weight:700;box-shadow:0 1px 4px rgba(0,0,0,0.3);">B</div>`,
+  iconSize: [22, 22],
+  iconAnchor: [11, 11],
+  popupAnchor: [0, -12],
 });
 
 const userIcon = L.divIcon({
@@ -203,6 +219,8 @@ export default function CampusMap({
   const [resolvedHousingCoords, setResolvedHousingCoords] = useState<
     Record<string, [number, number]>
   >({});
+  const [osmStops, setOsmStops] = useState<OsmBusStop[]>([]);
+  const [showOsmStops, setShowOsmStops] = useState(true);
 
   const [profile, setProfile] = useState<"foot" | "driving">("foot");
   const [routeEnabled, setRouteEnabled] = useState(false);
@@ -215,6 +233,26 @@ export default function CampusMap({
   const [boundsTarget, setBoundsTarget] = useState<
     [[number, number], [number, number]] | null
   >(null);
+
+  // Chargement des arrêts OSM filtrés autour de l'ENSA Tanger (public/arrets_ensa.json)
+  useEffect(() => {
+    let active = true;
+    fetch("/arrets_ensa.json")
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data: OsmBusStop[]) => {
+        if (!active || !Array.isArray(data)) return;
+        const valid = data.filter(
+          (s) => Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lon))
+        );
+        setOsmStops(valid);
+      })
+      .catch(() => {
+        if (active) setOsmStops([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Géocodage des offres de logement publiées + purge automatique quand supprimée
   useEffect(() => {
@@ -362,6 +400,18 @@ export default function CampusMap({
         s.buses.some((b) => b.toLowerCase().includes(q))
     );
   }, [query]);
+
+  const filteredOsmStops = useMemo(() => {
+    if (!showOsmStops) return [];
+    const q = query.trim().toLowerCase();
+    if (!q) return osmStops;
+    return osmStops.filter(
+      (s) =>
+        (s.name || "").toLowerCase().includes(q) ||
+        (s.ref || "").toLowerCase().includes(q) ||
+        String(s.osm_id).includes(q)
+    );
+  }, [osmStops, query, showOsmStops]);
 
   const selectedPoint = useMemo(() => {
     if (selectedHousingId) {
@@ -523,7 +573,7 @@ export default function CampusMap({
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Rechercher un lieu, logement ou numéro de bus (ex: L21)..."
+          placeholder="Rechercher un lieu, logement, arrêt OSM ou bus (ex: L21)..."
           className="flex-1 min-w-[200px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-slate-800"
         />
         <div className="inline-flex rounded-lg border border-slate-300 bg-white overflow-hidden">
@@ -547,6 +597,17 @@ export default function CampusMap({
             </button>
           ))}
         </div>
+        <button
+          type="button"
+          onClick={() => setShowOsmStops((v) => !v)}
+          className={`px-2.5 py-1.5 rounded-lg border font-medium ${
+            showOsmStops
+              ? "border-sky-300 bg-sky-50 text-sky-800"
+              : "border-slate-300 bg-white text-slate-700"
+          }`}
+        >
+          Arrêts OSM : {showOsmStops ? "ON" : "OFF"}
+        </button>
         <button
           type="button"
           onClick={() => setMapLayer((l) => (l === "osm" ? "satellite" : "osm"))}
@@ -736,6 +797,28 @@ export default function CampusMap({
             </Marker>
           ))}
 
+          {/* Arrêts OSM chargés depuis /arrets_ensa.json */}
+          {filteredOsmStops.map((stop) => (
+            <Marker
+              key={`osm-${stop.osm_id}`}
+              position={[Number(stop.lat), Number(stop.lon)]}
+              icon={busStopIcon}
+            >
+              <Popup>
+                <div className="text-xs">
+                  <p className="font-bold text-slate-900">
+                    {stop.name || `Arrêt OSM #${stop.osm_id}`}
+                  </p>
+                  {stop.ref && (
+                    <p className="text-sky-700 font-semibold mt-1">
+                      Ligne(s) : {stop.ref}
+                    </p>
+                  )}
+                </div>
+              </Popup>
+            </Marker>
+          ))}
+
           {filteredPoints.map((point) => {
             const isHousing = point.id.startsWith("housing:");
             return (
@@ -766,14 +849,15 @@ export default function CampusMap({
         </MapContainer>
       </div>
 
-      {/* Points carraux des arrêts de bus (numéros uniquement, sans localisation) */}
+      {/* Points carraux des arrêts de bus + compteur OSM */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 text-xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="font-bold text-slate-900">
             Points carraux — Numéros de bus (sans localisation)
           </p>
           <span className="text-[11px] text-slate-500">
-            Logements actifs sur la carte : {housingPoints.length}
+            Logements actifs sur la carte : {housingPoints.length} • Arrêts OSM chargés :{" "}
+            {osmStops.length}
           </span>
         </div>
 
