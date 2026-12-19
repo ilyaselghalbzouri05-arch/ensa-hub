@@ -15,6 +15,17 @@ import "leaflet/dist/leaflet.css";
 
 type Category = "campus" | "logement" | "transport";
 
+export type HousingListingPin = {
+  id: string;
+  title?: string;
+  rent?: number | string;
+  neighborhood?: string;
+  address?: string;
+  details?: string;
+  contact?: string;
+  coords?: [number, number] | null;
+};
+
 type CampusPoint = {
   id: string;
   name: string;
@@ -30,6 +41,12 @@ type RouteStep = {
   distanceM: number;
 };
 
+type CampusMapProps = {
+  housingListings?: HousingListingPin[];
+  selectedHousingId?: string | null;
+  onSelectHousing?: (id: string | null) => void;
+};
+
 const defaultIcon = L.icon({
   iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
   iconRetinaUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
@@ -39,6 +56,22 @@ const defaultIcon = L.icon({
   popupAnchor: [1, -34],
 });
 
+const busIcon = L.divIcon({
+  className: "bus-stop-marker",
+  html: `<div style="display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:9999px;background:#0f172a;color:#fbbf24;border:2px solid #f59e0b;font-size:10px;font-weight:700;box-shadow:0 2px 6px rgba(0,0,0,0.25);">BUS</div>`,
+  iconSize: [28, 28],
+  iconAnchor: [14, 14],
+  popupAnchor: [0, -14],
+});
+
+const housingIcon = L.divIcon({
+  className: "housing-pin-marker",
+  html: `<div style="display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:9999px;background:#059669;color:#ffffff;border:2px solid #ffffff;font-size:11px;font-weight:700;box-shadow:0 2px 6px rgba(0,0,0,0.28);">LOG</div>`,
+  iconSize: [28, 28],
+  iconAnchor: [14, 14],
+  popupAnchor: [0, -14],
+});
+
 const userIcon = L.divIcon({
   className: "user-gps-marker",
   html: `<div style="width:16px;height:16px;border-radius:9999px;background:#2563eb;border:3px solid #ffffff;box-shadow:0 0 0 5px rgba(37,99,235,0.28);"></div>`,
@@ -46,41 +79,42 @@ const userIcon = L.divIcon({
   iconAnchor: [8, 8],
 });
 
+// Repères recalibrés autour de la zone ENSA Tanger (P4M4+RM3) / Boukhalef / Route de Rabat
 const CAMPUS_POINTS: CampusPoint[] = [
   {
     id: "entree",
     name: "ENSA Tanger — Entrée Principale & Administration",
     category: "campus",
     desc: "Scolarité, direction, bureaux administratifs et amphithéâtres principaux.",
-    coords: [35.7374, -5.8944],
+    coords: [35.7369, -5.8946],
   },
   {
     id: "blocs",
     name: "Blocs Pédagogiques & Laboratoires (A, B, C)",
     category: "campus",
-    desc: "Salles de cours, salles TP Réseaux/Cybersécurité, Électronique et Informatique.",
-    coords: [35.7369, -5.8938],
+    desc: "Salles de cours, TP Réseaux/Cybersécurité, Électronique et Informatique.",
+    coords: [35.7372, -5.8942],
   },
   {
     id: "biblio",
     name: "Bibliothèque & Espace Révision",
     category: "campus",
-    desc: "Emprunt d'ouvrages techniques, PFE et salles de travail calme.",
-    coords: [35.7377, -5.8949],
+    desc: "Ouvrages techniques, PFE et salles de travail calme.",
+    coords: [35.7374, -5.8945],
   },
   {
     id: "buvette",
     name: "Buvette & Espace Étudiant",
     category: "campus",
     desc: "Restauration rapide, café et espace détente entre les séances.",
-    coords: [35.7371, -5.8951],
+    coords: [35.7367, -5.8943],
   },
   {
     id: "boukhalef",
     name: "Zone Résidences Étudiantes Boukhalef",
     category: "logement",
-    desc: "Quartier principal des logements étudiants et colocations à 5 min à pied.",
-    coords: [35.7395, -5.8915],
+    desc: "Secteur résidentiel proche du campus (repère de zone à affiner selon l'immeuble).",
+    coords: [35.73585, -5.89079],
     buses: ["L21"],
     busesIndicative: true,
   },
@@ -88,12 +122,20 @@ const CAMPUS_POINTS: CampusPoint[] = [
     id: "transport",
     name: "Arrêt Bus / Grands Taxis (Route de Rabat)",
     category: "transport",
-    desc: "Liaisons indicatives vers Boukhalef, le centre-ville et la gare (à vérifier sur place).",
-    coords: [35.7362, -5.8962],
+    desc: "Liaisons indicatives vers Boukhalef, centre-ville et gare (à vérifier sur place).",
+    coords: [35.7357, -5.8959],
     buses: ["L2", "L20", "L30"],
     busesIndicative: true,
   },
 ];
+
+const NEIGHBORHOOD_FALLBACKS: Record<string, [number, number]> = {
+  boukhalef: [35.73585, -5.89079],
+  "al irfane": [35.7365, -5.8925],
+  irfane: [35.7365, -5.8925],
+  "route de rabat": [35.7357, -5.8959],
+  ensa: [35.7369, -5.8946],
+};
 
 function distanceMeters(a: [number, number], b: [number, number]) {
   const R = 6371000;
@@ -128,12 +170,17 @@ function MapController({
   return null;
 }
 
-export default function CampusMap() {
+export default function CampusMap({
+  housingListings = [],
+  selectedHousingId = null,
+  onSelectHousing,
+}: CampusMapProps) {
   const watchIdRef = useRef<number | null>(null);
+  const geocodeCacheRef = useRef<Record<string, [number, number]>>({});
 
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<"all" | Category>("all");
-  const [mapLayer, setMapLayer] = useState<"osm" | "satellite">("satellite");
+  const [mapLayer, setMapLayer] = useState<"osm" | "satellite">("osm");
 
   const [gpsActive, setGpsActive] = useState(false);
   const [followUser, setFollowUser] = useState(true);
@@ -141,9 +188,13 @@ export default function CampusMap() {
   const [accuracy, setAccuracy] = useState<number | null>(null);
   const [gpsStatus, setGpsStatus] = useState("GPS arrêté");
 
-  const [selectedId, setSelectedId] = useState<string>(CAMPUS_POINTS[1].id);
+  const [selectedId, setSelectedId] = useState<string>("entree");
+  const [resolvedHousingCoords, setResolvedHousingCoords] = useState<
+    Record<string, [number, number]>
+  >({});
+
   const [profile, setProfile] = useState<"foot" | "driving">("foot");
-  const [routeEnabled, setRouteEnabled] = useState(true);
+  const [routeEnabled, setRouteEnabled] = useState(false);
   const [routeCoords, setRouteCoords] = useState<[number, number][]>([]);
   const [routeSteps, setRouteSteps] = useState<RouteStep[]>([]);
   const [routeInfo, setRouteInfo] = useState<{ km: string; min: number } | null>(null);
@@ -154,9 +205,134 @@ export default function CampusMap() {
     [[number, number], [number, number]] | null
   >(null);
 
+  // Géocodage des offres de logement publiées + purge automatique quand une offre est supprimée
+  useEffect(() => {
+    let active = true;
+    const activeIds = new Set(housingListings.map((h) => h.id));
+
+    setResolvedHousingCoords((prev) => {
+      const next: Record<string, [number, number]> = {};
+      for (const [id, c] of Object.entries(prev)) {
+        if (activeIds.has(id)) next[id] = c;
+      }
+      return next;
+    });
+
+    const resolveListings = async () => {
+      for (const listing of housingListings) {
+        if (listing.coords && listing.coords.length === 2) {
+          if (active) {
+            setResolvedHousingCoords((prev) => ({
+              ...prev,
+              [listing.id]: listing.coords as [number, number],
+            }));
+          }
+          continue;
+        }
+
+        const label = (listing.address || listing.neighborhood || "").trim();
+        if (!label) continue;
+
+        const key = label.toLowerCase();
+        if (geocodeCacheRef.current[key]) {
+          if (active) {
+            setResolvedHousingCoords((prev) => ({
+              ...prev,
+              [listing.id]: geocodeCacheRef.current[key],
+            }));
+          }
+          continue;
+        }
+
+        const fallbackEntry = Object.entries(NEIGHBORHOOD_FALLBACKS).find(([k]) =>
+          key.includes(k)
+        );
+
+        try {
+          const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(
+            `${label}, Tanger, Maroc`
+          )}`;
+          const res = await fetch(url, { headers: { Accept: "application/json" } });
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data) && data[0]?.lat && data[0]?.lon) {
+              const coords: [number, number] = [
+                parseFloat(data[0].lat),
+                parseFloat(data[0].lon),
+              ];
+              geocodeCacheRef.current[key] = coords;
+              if (active) {
+                setResolvedHousingCoords((prev) => ({ ...prev, [listing.id]: coords }));
+              }
+              continue;
+            }
+          }
+        } catch {
+          // Utilise le fallback local si le géocodage échoue
+        }
+
+        if (fallbackEntry && active) {
+          geocodeCacheRef.current[key] = fallbackEntry[1];
+          setResolvedHousingCoords((prev) => ({
+            ...prev,
+            [listing.id]: fallbackEntry[1],
+          }));
+        }
+      }
+    };
+
+    resolveListings();
+    return () => {
+      active = false;
+    };
+  }, [housingListings]);
+
+  // Si l'offre sélectionnée est supprimée, revenir au campus et effacer un trajet éventuel
+  useEffect(() => {
+    if (!selectedHousingId) return;
+    const stillExists = housingListings.some((h) => h.id === selectedHousingId);
+    if (!stillExists) {
+      onSelectHousing?.(null);
+      if (selectedId === `housing:${selectedHousingId}`) {
+        setSelectedId("entree");
+        setRouteEnabled(false);
+        setRouteCoords([]);
+        setRouteSteps([]);
+        setRouteInfo(null);
+      }
+    }
+  }, [housingListings, selectedHousingId, selectedId, onSelectHousing]);
+
+  const housingPoints: CampusPoint[] = useMemo(() => {
+    return housingListings
+      .map((h) => {
+        const coords = h.coords || resolvedHousingCoords[h.id];
+        if (!coords) return null;
+        return {
+          id: `housing:${h.id}`,
+          name: h.title ? `Logement — ${h.title}` : "Offre de logement",
+          category: "logement" as Category,
+          desc: [
+            h.neighborhood || h.address,
+            h.rent ? `${h.rent} DH` : null,
+            h.contact ? `Contact : ${h.contact}` : null,
+          ]
+            .filter(Boolean)
+            .join(" • "),
+          coords,
+        };
+      })
+      .filter(Boolean) as CampusPoint[];
+  }, [housingListings, resolvedHousingCoords]);
+
+  const allPoints = useMemo(
+    () => [...CAMPUS_POINTS, ...housingPoints],
+    [housingPoints]
+  );
+
   const filteredPoints = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return CAMPUS_POINTS.filter((p) => {
+    return allPoints.filter((p) => {
       const okCat = category === "all" || p.category === category;
       const busMatch = (p.buses || []).some((b) => b.toLowerCase().includes(q));
       const okQuery =
@@ -166,14 +342,34 @@ export default function CampusMap() {
         busMatch;
       return okCat && okQuery;
     });
-  }, [query, category]);
+  }, [allPoints, query, category]);
 
-  const selectedPoint = useMemo(
-    () =>
+  const selectedPoint = useMemo(() => {
+    if (selectedHousingId) {
+      const hp = housingPoints.find((p) => p.id === `housing:${selectedHousingId}`);
+      if (hp) return hp;
+    }
+    return (
       filteredPoints.find((p) => p.id === selectedId) ||
-      CAMPUS_POINTS.find((p) => p.id === selectedId) ||
-      CAMPUS_POINTS[0],
-    [filteredPoints, selectedId]
+      allPoints.find((p) => p.id === selectedId) ||
+      CAMPUS_POINTS[0]
+    );
+  }, [selectedHousingId, housingPoints, filteredPoints, allPoints, selectedId]);
+
+  useEffect(() => {
+    if (selectedHousingId) {
+      const hp = housingPoints.find((p) => p.id === `housing:${selectedHousingId}`);
+      if (hp) {
+        setSelectedId(hp.id);
+        setBoundsTarget(null);
+        setFocusTarget(hp.coords);
+      }
+    }
+  }, [selectedHousingId, housingPoints]);
+
+  const busStops = useMemo(
+    () => CAMPUS_POINTS.filter((p) => p.buses && p.buses.length > 0),
+    []
   );
 
   const stopGPS = () => {
@@ -260,30 +456,27 @@ export default function CampusMap() {
             km: (route.distance / 1000).toFixed(2),
             min: Math.max(1, Math.round(route.duration / 60)),
           });
-
           const rawSteps = route?.legs?.[0]?.steps || [];
-          const parsedSteps: RouteStep[] = rawSteps
-            .slice(0, 8)
-            .map((s: any) => ({
+          setRouteSteps(
+            rawSteps.slice(0, 8).map((s: any) => ({
               instruction:
                 s?.maneuver?.type === "arrive"
                   ? "Arrivée à destination"
                   : `${s?.maneuver?.type || "Continuer"} ${s?.name ? `sur ${s.name}` : ""}`.trim(),
               distanceM: Math.round(s?.distance || 0),
-            }));
-          setRouteSteps(parsedSteps);
+            }))
+          );
           return;
         }
       } catch {
         // Fallback ligne droite
       }
-      setRouteSteps([]);
-      setRouteCoords([origin, dest]);
       const dist = distanceMeters(origin, dest);
-      const speed = profile === "foot" ? 80 : 500;
+      setRouteCoords([origin, dest]);
+      setRouteSteps([]);
       setRouteInfo({
         km: (dist / 1000).toFixed(2),
-        min: Math.max(1, Math.round(dist / speed)),
+        min: Math.max(1, Math.round(dist / (profile === "foot" ? 80 : 500))),
       });
     };
 
@@ -310,13 +503,13 @@ export default function CampusMap() {
 
   return (
     <div className="space-y-3">
-      {/* Barre de recherche & filtres */}
+      {/* Recherche, catégories & couche */}
       <div className="flex flex-wrap items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs">
         <input
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Rechercher un lieu, TP, bus (ex: L21)..."
+          placeholder="Rechercher un lieu, logement, bus (ex: L21)..."
           className="flex-1 min-w-[200px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-slate-800"
         />
         <div className="inline-flex rounded-lg border border-slate-300 bg-white overflow-hidden">
@@ -349,7 +542,7 @@ export default function CampusMap() {
         </button>
       </div>
 
-      {/* Contrôles GPS & itinéraire */}
+      {/* Contrôles GPS & trajet */}
       <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -379,8 +572,14 @@ export default function CampusMap() {
           <select
             value={selectedPoint.id}
             onChange={(e) => {
-              setSelectedId(e.target.value);
-              const pt = CAMPUS_POINTS.find((p) => p.id === e.target.value);
+              const val = e.target.value;
+              setSelectedId(val);
+              if (val.startsWith("housing:")) {
+                onSelectHousing?.(val.replace("housing:", ""));
+              } else {
+                onSelectHousing?.(null);
+              }
+              const pt = allPoints.find((p) => p.id === val);
               if (pt) {
                 setBoundsTarget(null);
                 setFocusTarget(pt.coords);
@@ -463,41 +662,10 @@ export default function CampusMap() {
         </div>
       </div>
 
-      {/* Fiche du lieu sélectionné & lignes de bus */}
-      {selectedPoint.buses && selectedPoint.buses.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-semibold text-slate-700">Lignes de bus :</span>
-            {selectedPoint.buses.map((bus) => (
-              <span
-                key={bus}
-                className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-semibold"
-              >
-                Bus {bus}
-              </span>
-            ))}
-          </div>
-          {selectedPoint.busesIndicative && (
-            <span className="text-[11px] text-slate-500">
-              Indicatif — vérifier sur{" "}
-              <a
-                href="https://www.alsa.ma/user-corner"
-                target="_blank"
-                rel="noreferrer"
-                className="underline hover:text-slate-700"
-              >
-                ALSA
-              </a>{" "}
-              ou le panneau de l&apos;arrêt
-            </span>
-          )}
-        </div>
-      )}
-
       {/* Carte */}
       <div className="h-[420px] w-full rounded-xl overflow-hidden border border-slate-200 z-0 relative">
         <MapContainer
-          center={[35.7374, -5.8944]}
+          center={[35.7369, -5.8946]}
           zoom={16}
           scrollWheelZoom={true}
           className="h-full w-full"
@@ -538,34 +706,121 @@ export default function CampusMap() {
             </>
           )}
 
-          {filteredPoints.map((point) => (
-            <Marker
-              key={point.id}
-              position={point.coords}
-              icon={defaultIcon}
-              eventHandlers={{ click: () => setSelectedId(point.id) }}
-            >
-              <Popup>
-                <div className="text-xs">
-                  <p className="font-bold text-slate-900">{point.name}</p>
-                  <p className="text-slate-600 mt-1">{point.desc}</p>
-                  {point.buses && point.buses.length > 0 && (
-                    <div className="flex flex-wrap gap-1 mt-2">
-                      {point.buses.map((bus) => (
-                        <span
-                          key={bus}
-                          className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-semibold text-[10px]"
-                        >
-                          Bus {bus}
-                        </span>
-                      ))}
+          {filteredPoints.map((point) => {
+            const isHousing = point.id.startsWith("housing:");
+            const hasBuses = Boolean(point.buses && point.buses.length > 0);
+            const icon = isHousing ? housingIcon : hasBuses ? busIcon : defaultIcon;
+
+            return (
+              <div key={point.id}>
+                {hasBuses && (
+                  <Circle
+                    center={point.coords}
+                    radius={45}
+                    pathOptions={{
+                      color: "#f59e0b",
+                      fillColor: "#f59e0b",
+                      fillOpacity: 0.12,
+                      weight: 1.5,
+                      dashArray: "4 4",
+                    }}
+                  />
+                )}
+                <Marker
+                  position={point.coords}
+                  icon={icon}
+                  eventHandlers={{
+                    click: () => {
+                      setSelectedId(point.id);
+                      if (isHousing) {
+                        onSelectHousing?.(point.id.replace("housing:", ""));
+                      } else {
+                        onSelectHousing?.(null);
+                      }
+                    },
+                  }}
+                >
+                  <Popup>
+                    <div className="text-xs">
+                      <p className="font-bold text-slate-900">{point.name}</p>
+                      <p className="text-slate-600 mt-1">{point.desc}</p>
+                      {point.buses && point.buses.length > 0 && (
+                        <div className="flex flex-wrap gap-1 mt-2">
+                          {point.buses.map((bus) => (
+                            <span
+                              key={bus}
+                              className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold text-[10px]"
+                            >
+                              Bus {bus}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-              </Popup>
-            </Marker>
-          ))}
+                  </Popup>
+                </Marker>
+              </div>
+            );
+          })}
         </MapContainer>
+      </div>
+
+      {/* Schéma visuel des arrêts & lignes */}
+      <div className="bg-white border border-slate-200 rounded-xl p-4 text-xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="font-bold text-slate-900">
+            Schéma des arrêts &amp; correspondances (indicatif)
+          </p>
+          <span className="text-[11px] text-slate-500">
+            Logements actifs sur la carte : {housingPoints.length} • Repères indicatifs
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {busStops.map((stop) => {
+            const isSelected = stop.id === selectedPoint.id;
+            return (
+              <button
+                key={stop.id}
+                type="button"
+                onClick={() => {
+                  onSelectHousing?.(null);
+                  setSelectedId(stop.id);
+                  setBoundsTarget(null);
+                  setFocusTarget(stop.coords);
+                }}
+                className={`text-left rounded-xl border p-3 transition ${
+                  isSelected
+                    ? "border-amber-400 bg-amber-50/60"
+                    : "border-slate-200 bg-slate-50 hover:bg-slate-100"
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center justify-center h-6 px-2 rounded-full bg-slate-900 text-amber-300 font-bold text-[10px]">
+                    ARRÊT
+                  </span>
+                  <span className="font-semibold text-slate-900 truncate">
+                    {stop.name}
+                  </span>
+                </div>
+                <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
+                  <span className="h-2.5 w-2.5 rounded-full bg-amber-500 shrink-0" />
+                  <span className="h-0.5 w-5 bg-slate-300 shrink-0" />
+                  {stop.buses?.map((bus, idx) => (
+                    <div key={bus} className="flex items-center gap-1.5">
+                      <span className="px-2 py-0.5 rounded-md bg-blue-600 text-white font-semibold text-[11px]">
+                        {bus}
+                      </span>
+                      {idx < (stop.buses?.length ?? 0) - 1 && (
+                        <span className="h-0.5 w-3 bg-slate-300" />
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Feuille de route optionnelle */}
