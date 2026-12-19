@@ -32,8 +32,13 @@ type CampusPoint = {
   category: Category;
   desc: string;
   coords: [number, number];
-  buses?: string[];
-  busesIndicative?: boolean;
+};
+
+type BusTileStop = {
+  id: string;
+  label: string;
+  buses: string[];
+  coords?: [number, number]; // Laisser undefined tant que non vérifié
 };
 
 type RouteStep = {
@@ -71,7 +76,18 @@ const userIcon = L.divIcon({
   iconAnchor: [8, 8],
 });
 
-// Points bleus du campus & alentours (lignes de bus indicatives à vérifier sur place)
+function createSquareBusIcon(buses: string[]) {
+  const text = buses.join(" · ");
+  return L.divIcon({
+    className: "bus-square-marker",
+    html: `<div style="display:inline-flex;align-items:center;justify-content:center;min-width:34px;height:22px;padding:0 6px;border-radius:4px;background:#0f172a;color:#f8fafc;border:1.5px solid #38bdf8;font-size:10px;font-weight:700;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,0.3);">${text}</div>`,
+    iconSize: [Math.max(34, text.length * 7 + 12), 22],
+    iconAnchor: [17, 11],
+    popupAnchor: [0, -12],
+  });
+}
+
+// Points campus & alentours (sans localisation bus fausse)
 const CAMPUS_POINTS: CampusPoint[] = [
   {
     id: "entree",
@@ -107,18 +123,21 @@ const CAMPUS_POINTS: CampusPoint[] = [
     category: "logement",
     desc: "Secteur résidentiel proche du campus.",
     coords: [35.73585, -5.89079],
-    buses: ["L21"],
-    busesIndicative: true,
   },
   {
     id: "transport",
-    name: "Point Transport / Route de Rabat",
+    name: "Accès Route de Rabat",
     category: "transport",
-    desc: "Point bleu transport — vérifier le numéro exact sur le poteau ou ALSA.",
+    desc: "Axe routier principal (positions d'arrêts bus non placées).",
     coords: [35.7357, -5.8959],
-    buses: ["L2", "L20", "L30"],
-    busesIndicative: true,
   },
+];
+
+// Points carraux : uniquement les numéros de bus (coords laissées vides tant que non vérifiées)
+const BUS_TILE_STOPS: BusTileStop[] = [
+  { id: "stop-1", label: "Arrêt carrelé 1", buses: ["L21"] },
+  { id: "stop-2", label: "Arrêt carrelé 2", buses: ["L2", "L20"] },
+  { id: "stop-3", label: "Arrêt carrelé 3", buses: ["L30"] },
 ];
 
 const NEIGHBORHOOD_FALLBACKS: Record<string, [number, number]> = {
@@ -326,15 +345,23 @@ export default function CampusMap({
     const q = query.trim().toLowerCase();
     return allPoints.filter((p) => {
       const okCat = category === "all" || p.category === category;
-      const busMatch = (p.buses || []).some((b) => b.toLowerCase().includes(q));
       const okQuery =
         !q ||
         p.name.toLowerCase().includes(q) ||
-        p.desc.toLowerCase().includes(q) ||
-        busMatch;
+        p.desc.toLowerCase().includes(q);
       return okCat && okQuery;
     });
   }, [allPoints, query, category]);
+
+  const filteredBusTiles = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return BUS_TILE_STOPS;
+    return BUS_TILE_STOPS.filter(
+      (s) =>
+        s.label.toLowerCase().includes(q) ||
+        s.buses.some((b) => b.toLowerCase().includes(q))
+    );
+  }, [query]);
 
   const selectedPoint = useMemo(() => {
     if (selectedHousingId) {
@@ -358,11 +385,6 @@ export default function CampusMap({
       }
     }
   }, [selectedHousingId, housingPoints]);
-
-  const busPoints = useMemo(
-    () => CAMPUS_POINTS.filter((p) => p.buses && p.buses.length > 0),
-    []
-  );
 
   const stopGPS = () => {
     if (watchIdRef.current !== null) {
@@ -501,7 +523,7 @@ export default function CampusMap({
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Rechercher un point bleu, logement, bus (ex: L21)..."
+          placeholder="Rechercher un lieu, logement ou numéro de bus (ex: L21)..."
           className="flex-1 min-w-[200px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-slate-800"
         />
         <div className="inline-flex rounded-lg border border-slate-300 bg-white overflow-hidden">
@@ -654,30 +676,6 @@ export default function CampusMap({
         </div>
       </div>
 
-      {/* Infos bus du point bleu sélectionné */}
-      {selectedPoint.buses && selectedPoint.buses.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-semibold text-slate-700">
-              Bus associés à ce point bleu :
-            </span>
-            {selectedPoint.buses.map((bus) => (
-              <span
-                key={bus}
-                className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 font-semibold"
-              >
-                Bus {bus}
-              </span>
-            ))}
-          </div>
-          {selectedPoint.busesIndicative && (
-            <span className="text-[11px] text-slate-500">
-              Indicatif — vérifier sur place ou ALSA
-            </span>
-          )}
-        </div>
-      )}
-
       {/* Carte */}
       <div className="h-[420px] w-full rounded-xl overflow-hidden border border-slate-200 z-0 relative">
         <MapContainer
@@ -722,6 +720,22 @@ export default function CampusMap({
             </>
           )}
 
+          {/* Points carraux : affichés uniquement si des coordonnées vérifiées sont renseignées */}
+          {BUS_TILE_STOPS.filter((s) => Array.isArray(s.coords)).map((stop) => (
+            <Marker
+              key={stop.id}
+              position={stop.coords as [number, number]}
+              icon={createSquareBusIcon(stop.buses)}
+            >
+              <Popup>
+                <div className="text-xs">
+                  <p className="font-bold text-slate-900">{stop.label}</p>
+                  <p className="text-slate-600 mt-1">Bus : {stop.buses.join(", ")}</p>
+                </div>
+              </Popup>
+            </Marker>
+          ))}
+
           {filteredPoints.map((point) => {
             const isHousing = point.id.startsWith("housing:");
             return (
@@ -744,18 +758,6 @@ export default function CampusMap({
                   <div className="text-xs">
                     <p className="font-bold text-slate-900">{point.name}</p>
                     <p className="text-slate-600 mt-1">{point.desc}</p>
-                    {point.buses && point.buses.length > 0 && (
-                      <div className="flex flex-wrap gap-1 mt-2">
-                        {point.buses.map((bus) => (
-                          <span
-                            key={bus}
-                            className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-semibold text-[10px]"
-                          >
-                            Bus {bus}
-                          </span>
-                        ))}
-                      </div>
-                    )}
                   </div>
                 </Popup>
               </Marker>
@@ -764,50 +766,37 @@ export default function CampusMap({
         </MapContainer>
       </div>
 
-      {/* Bus associés aux points bleus concernés */}
+      {/* Points carraux des arrêts de bus (numéros uniquement, sans localisation) */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 text-xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="font-bold text-slate-900">
-            Bus associés aux points bleus (indicatif)
+            Points carraux — Numéros de bus (sans localisation)
           </p>
           <span className="text-[11px] text-slate-500">
             Logements actifs sur la carte : {housingPoints.length}
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {busPoints.map((pt) => {
-            const isSelected = pt.id === selectedPoint.id;
-            return (
-              <button
-                key={pt.id}
-                type="button"
-                onClick={() => {
-                  onSelectHousing?.(null);
-                  setSelectedId(pt.id);
-                  setBoundsTarget(null);
-                  setFocusTarget(pt.coords);
-                }}
-                className={`text-left rounded-xl border p-3 transition ${
-                  isSelected
-                    ? "border-blue-400 bg-blue-50/60"
-                    : "border-slate-200 bg-slate-50 hover:bg-slate-100"
-                }`}
-              >
-                <p className="font-semibold text-slate-900 truncate">{pt.name}</p>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {pt.buses?.map((bus) => (
-                    <span
-                      key={bus}
-                      className="px-2 py-0.5 rounded-md bg-blue-600 text-white font-semibold text-[11px]"
-                    >
-                      Bus {bus}
-                    </span>
-                  ))}
-                </div>
-              </button>
-            );
-          })}
+        <div className="flex flex-wrap gap-2">
+          {filteredBusTiles.map((stop) => (
+            <div
+              key={stop.id}
+              className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-slate-900 text-white px-3 py-1.5"
+            >
+              <span className="h-2.5 w-2.5 rounded-[2px] bg-sky-400 inline-block" />
+              <span className="font-medium text-slate-200">{stop.label}</span>
+              <div className="flex items-center gap-1">
+                {stop.buses.map((bus) => (
+                  <span
+                    key={bus}
+                    className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-200 border border-sky-400/40 font-bold text-[11px]"
+                  >
+                    {bus}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ))}
         </div>
       </div>
 
