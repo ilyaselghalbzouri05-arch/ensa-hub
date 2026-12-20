@@ -71,6 +71,7 @@ export default function AcademiquePage() {
   const [alertTitle, setAlertTitle] = useState("");
   const [alertMessage, setAlertMessage] = useState("");
   const [alertLevel, setAlertLevel] = useState("1AP");
+  const [alertFiliere, setAlertFiliere] = useState("");
   const [postingAlert, setPostingAlert] = useState(false);
   const [deletingAnnouncementId, setDeletingAnnouncementId] = useState<string | number | null>(null);
 
@@ -244,17 +245,26 @@ export default function AcademiquePage() {
   const handlePostAlert = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!requireAuth()) return;
+
+    const isEng = isEngineeringLevel(alertLevel);
+    if (isEng && !alertFiliere) {
+      alert("Veuillez choisir la filière du cycle ingénieur pour cette alerte.");
+      return;
+    }
+
     setPostingAlert(true);
     try {
       const { error } = await supabase.from("announcements").insert({
         title: alertTitle.trim(),
         message: alertMessage.trim(),
         target_level: alertLevel,
+        target_filiere: isEng ? alertFiliere : null,
         author_id: user.id,
       });
       if (error) throw error;
       setAlertTitle("");
       setAlertMessage("");
+      setAlertFiliere("");
       await fetchData();
       alert("Notification publiée avec succès !");
     } catch (err: any) {
@@ -350,13 +360,19 @@ export default function AcademiquePage() {
     return matchesLevel && matchesFiliere;
   });
 
-  const filteredAnnouncements =
-    filterLevel === "all"
-      ? announcements
-      : announcements.filter((a) => a.target_level === filterLevel);
+  const filteredAnnouncements = announcements.filter((a) => {
+    const matchesLevel = filterLevel === "all" || a.target_level === filterLevel;
+    const matchesFiliere =
+      filterFiliere === "all" ||
+      !a.target_filiere ||
+      a.target_filiere === filterFiliere;
+    return matchesLevel && matchesFiliere;
+  });
 
   const showFiliereFilter =
     filterLevel === "all" || isEngineeringLevel(filterLevel);
+
+  const isEngineeringAlert = isEngineeringLevel(alertLevel);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -451,11 +467,10 @@ export default function AcademiquePage() {
                 {filteredResources.map((doc) => (
                   <div
                     key={doc.id}
-                    className={`p-4 rounded-xl border transition ${
-                      selectedDoc?.id === doc.id
-                        ? "border-blue-500 bg-blue-50/40"
-                        : "border-slate-200 hover:border-blue-300"
-                    }`}
+                    className={`p-4 rounded-xl border transition ${selectedDoc?.id === doc.id
+                      ? "border-blue-500 bg-blue-50/40"
+                      : "border-slate-200 hover:border-blue-300"
+                      }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -635,7 +650,13 @@ export default function AcademiquePage() {
                 />
                 <select
                   value={alertLevel}
-                  onChange={(e) => setAlertLevel(e.target.value)}
+                  onChange={(e) => {
+                    const nextLevel = e.target.value;
+                    setAlertLevel(nextLevel);
+                    if (!isEngineeringLevel(nextLevel)) {
+                      setAlertFiliere("");
+                    }
+                  }}
                   className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm"
                 >
                   <option value="1AP">1AP</option>
@@ -645,6 +666,25 @@ export default function AcademiquePage() {
                   <option value="CI3">Cycle Ingénieur 3A</option>
                 </select>
               </div>
+
+              {isEngineeringAlert && (
+                <div>
+                  <select
+                    required
+                    value={alertFiliere}
+                    onChange={(e) => setAlertFiliere(e.target.value)}
+                    className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm"
+                  >
+                    <option value="">Choisir la filière (Cycle Ingénieur)...</option>
+                    {FILIERES_ENSA_TANGER.map((f) => (
+                      <option key={f.value} value={f.value}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <input
                 type="text"
                 required
@@ -675,6 +715,7 @@ export default function AcademiquePage() {
                     <div className="min-w-0">
                       <span className="inline-block px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold mr-2">
                         {a.target_level}
+                        {a.target_filiere ? ` • ${a.target_filiere}` : ""}
                       </span>
                       <span className="font-semibold text-slate-900">
                         {a.title}
@@ -750,11 +791,10 @@ export default function AcademiquePage() {
               {messages.map((m, idx) => (
                 <div
                   key={idx}
-                  className={`p-3 rounded-xl text-sm ${
-                    m.role === "user"
-                      ? "bg-blue-600 text-white ml-8 whitespace-pre-wrap"
-                      : "bg-slate-100 text-slate-800 mr-8 space-y-2 [&_h3]:font-bold [&_h3]:text-sm [&_h4]:font-semibold [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_hr]:my-2 [&_pre]:bg-slate-900 [&_pre]:text-slate-100 [&_pre]:p-2.5 [&_pre]:rounded-lg [&_pre]:overflow-x-auto [&_code]:text-xs"
-                  }`}
+                  className={`p-3 rounded-xl text-sm ${m.role === "user"
+                    ? "bg-blue-600 text-white ml-8 whitespace-pre-wrap"
+                    : "bg-slate-100 text-slate-800 mr-8 space-y-2 [&_h3]:font-bold [&_h3]:text-sm [&_h4]:font-semibold [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_hr]:my-2 [&_pre]:bg-slate-900 [&_pre]:text-slate-100 [&_pre]:p-2.5 [&_pre]:rounded-lg [&_pre]:overflow-x-auto [&_code]:text-xs"
+                    }`}
                 >
                   {m.role === "user" ? (
                     m.text
