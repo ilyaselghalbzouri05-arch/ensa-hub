@@ -15,6 +15,47 @@ import {
   ArrowRight,
 } from "lucide-react";
 
+function cleanNameWords(value: string): string {
+  return value
+    .replace(/[._-]+/g, " ")
+    .replace(/\d+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join(" ");
+}
+
+function formatDisplayName(
+  profile?: { full_name?: string | null; name?: string | null } | null,
+  user?: { email?: string | null; user_metadata?: Record<string, any> } | null
+): string {
+  const rawName =
+    profile?.full_name?.trim() ||
+    profile?.name?.trim() ||
+    user?.user_metadata?.full_name?.trim() ||
+    user?.user_metadata?.name?.trim() ||
+    "";
+
+  if (rawName && !rawName.includes("@")) {
+    return cleanNameWords(rawName);
+  }
+
+  const email = user?.email?.trim() || (rawName.includes("@") ? rawName : "");
+  if (email.includes("@")) {
+    const localPart = email.split("@")[0];
+    const parts = cleanNameWords(localPart).split(" ").filter(Boolean);
+    if (parts.length >= 2) {
+      // Format fréquent ENSA : nom.prenom -> Prénom Nom
+      const [lastName, ...firstNames] = parts;
+      return `${firstNames.join(" ")} ${lastName}`.trim();
+    }
+    return parts[0] || "";
+  }
+
+  return "";
+}
+
 export default function HomePage() {
   const router = useRouter();
   const [user, setUser] = useState<any>(null);
@@ -79,13 +120,7 @@ export default function HomePage() {
     );
   }
 
-  const displayName =
-    profile?.full_name?.trim() ||
-    profile?.name?.trim() ||
-    user?.user_metadata?.full_name?.trim() ||
-    user?.user_metadata?.name?.trim() ||
-    user?.email?.split("@")[0]?.trim() ||
-    "";
+  const displayName = formatDisplayName(profile, user);
 
   const cards = [
     {
@@ -134,12 +169,10 @@ export default function HomePage() {
             />
             <div className="min-w-0">
               <h1 className="text-lg font-bold text-slate-900 truncate">
-                ENSA Tanger — Vie Étudiante & IA
+                ENSA Tanger — Vie Étudiante &amp; IA
               </h1>
               <p className="text-xs text-slate-500 truncate">
-                {displayName
-                  ? `Bienvenue, Étudiant/Étudiante ${displayName}`
-                  : "Bienvenue, Étudiant"}
+                {displayName ? `Bienvenue, ${displayName}` : "Bienvenue"}
               </p>
             </div>
           </div>
@@ -176,6 +209,7 @@ export default function HomePage() {
                   <div>
                     <span className="inline-block px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-xs font-semibold mr-2">
                       {a.target_level}
+                      {a.target_filiere ? ` • ${a.target_filiere}` : ""}
                     </span>
                     <span className="font-semibold text-slate-900">{a.title}</span>
                     {a.message && (
