@@ -916,15 +916,26 @@ export default function AcademiquePage() {
               <ArrowLeft className="h-5 w-5" />
             </Link>
 
-            <div>
-              <h1 className="text-lg font-black tracking-tight text-blue-700 sm:text-xl">
-                ENSA Tanger Life
-              </h1>
+            <Link href="/" className="flex items-center gap-3">
+              <img
+                src="/logo-ensa.png"
+                alt="Logo ENSA Tanger"
+                className="h-10 w-10 rounded-xl border border-slate-200 bg-white object-contain p-1"
+                onError={(e) => {
+                  e.currentTarget.style.display = "none";
+                }}
+              />
 
-              <p className="text-xs text-slate-500">
-                Espace académique étudiant
-              </p>
-            </div>
+              <div>
+                <h1 className="text-lg font-black tracking-tight text-blue-700 sm:text-xl">
+                  ENSA Tanger Life
+                </h1>
+
+                <p className="text-xs text-slate-500">
+                  Espace académique étudiant
+                </p>
+              </div>
+            </Link>
           </div>
 
           <div className="flex items-center gap-3">
