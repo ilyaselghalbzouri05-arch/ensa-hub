@@ -39,10 +39,7 @@ import {
 
 const STUDENT_EMAIL_DOMAIN = "@etu.uae.ac.ma";
 
-const STRESS_LABELS: Record<
-  number,
-  { label: string; color: string }
-> = {
+const STRESS_LABELS: Record<number, { label: string; color: string }> = {
   1: {
     label: "1 — Très serein",
     color: "bg-emerald-100 text-emerald-800",
@@ -79,6 +76,7 @@ type AnonymousPost = {
   id: string | number;
   category: string;
   content: string;
+  author_id: string | null;
   created_at: string;
 };
 
@@ -148,8 +146,7 @@ export default function BienEtrePage() {
   const router = useRouter();
 
   const [user, setUser] = useState<User | null>(null);
-  const [accessState, setAccessState] =
-    useState<AccessState>("loading");
+  const [accessState, setAccessState] = useState<AccessState>("loading");
   const [loadingPage, setLoadingPage] = useState(true);
 
   const [pageError, setPageError] = useState("");
@@ -160,8 +157,9 @@ export default function BienEtrePage() {
   const [stressNote, setStressNote] = useState("");
   const [logs, setLogs] = useState<StressLog[]>([]);
   const [savingLog, setSavingLog] = useState(false);
-  const [deletingLogId, setDeletingLogId] =
-    useState<string | number | null>(null);
+  const [deletingLogId, setDeletingLogId] = useState<
+    string | number | null
+  >(null);
 
   // Mur d'entraide
   const [posts, setPosts] = useState<AnonymousPost[]>([]);
@@ -171,9 +169,9 @@ export default function BienEtrePage() {
   const [openReplyPostId, setOpenReplyPostId] = useState<
     string | number | null
   >(null);
-  const [replyDrafts, setReplyDrafts] = useState<
-    Record<string, string>
-  >({});
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>(
+    {}
+  );
   const [sendingReplyId, setSendingReplyId] = useState<
     string | number | null
   >(null);
@@ -182,6 +180,9 @@ export default function BienEtrePage() {
   );
   const [postContent, setPostContent] = useState("");
   const [postingAnon, setPostingAnon] = useState(false);
+  const [deletingPostId, setDeletingPostId] = useState<
+    string | number | null
+  >(null);
 
   // Assistant étudiant FAQ
   const [faqInput, setFaqInput] = useState("");
@@ -194,7 +195,7 @@ export default function BienEtrePage() {
   const [faqLoading, setFaqLoading] = useState(false);
 
   // =====================================================
-  // CHARGEMENT ET VERIFICATION DU COMPTE ETUDIANT
+  // CHARGEMENT ET VÉRIFICATION DU COMPTE ÉTUDIANT
   // =====================================================
 
   const fetchWellnessData = useCallback(
@@ -205,10 +206,8 @@ export default function BienEtrePage() {
       }
 
       try {
-        const {
-          data: authData,
-          error: authError,
-        } = await supabase.auth.getUser();
+        const { data: authData, error: authError } =
+          await supabase.auth.getUser();
 
         if (authError) {
           throw authError;
@@ -226,9 +225,7 @@ export default function BienEtrePage() {
           return;
         }
 
-        const email = currentUser.email
-          ?.trim()
-          .toLowerCase();
+        const email = currentUser.email?.trim().toLowerCase();
 
         const isConfirmedStudent =
           Boolean(currentUser.email_confirmed_at) &&
@@ -284,8 +281,7 @@ export default function BienEtrePage() {
           return;
         }
 
-        const postList = (postsResult.data ||
-          []) as AnonymousPost[];
+        const postList = (postsResult.data || []) as AnonymousPost[];
 
         setPosts(postList);
 
@@ -361,9 +357,7 @@ export default function BienEtrePage() {
   // ENREGISTRER LE SUIVI DU STRESS
   // =====================================================
 
-  async function handleSaveStress(
-    event: FormEvent<HTMLFormElement>
-  ) {
+  async function handleSaveStress(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
     if (!user) {
@@ -383,13 +377,11 @@ export default function BienEtrePage() {
     setNotice("");
 
     try {
-      const { error } = await supabase
-        .from("wellness_logs")
-        .insert({
-          user_id: user.id,
-          stress_level: stressLevel,
-          note: cleanNote,
-        });
+      const { error } = await supabase.from("wellness_logs").insert({
+        user_id: user.id,
+        stress_level: stressLevel,
+        note: cleanNote,
+      });
 
       if (error) throw error;
 
@@ -407,9 +399,7 @@ export default function BienEtrePage() {
   // SUPPRIMER SON PROPRE SUIVI
   // =====================================================
 
-  async function handleDeleteLog(
-    id: string | number
-  ) {
+  async function handleDeleteLog(id: string | number) {
     if (!user) return;
 
     const confirmed = window.confirm(
@@ -444,9 +434,7 @@ export default function BienEtrePage() {
   // PUBLIER UN MESSAGE D'ENTRAIDE
   // =====================================================
 
-  async function handlePostAnonymous(
-    event: FormEvent<HTMLFormElement>
-  ) {
+  async function handlePostAnonymous(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
     if (!user) {
@@ -462,9 +450,7 @@ export default function BienEtrePage() {
     }
 
     if (cleanContent.length > 400) {
-      setPageError(
-        "Le message ne doit pas dépasser 400 caractères."
-      );
+      setPageError("Le message ne doit pas dépasser 400 caractères.");
       return;
     }
 
@@ -473,12 +459,11 @@ export default function BienEtrePage() {
     setNotice("");
 
     try {
-      const { error } = await supabase
-        .from("anonymous_posts")
-        .insert({
-          category: postCategory,
-          content: cleanContent,
-        });
+      const { error } = await supabase.from("anonymous_posts").insert({
+        category: postCategory,
+        content: cleanContent,
+        author_id: user.id,
+      });
 
       if (error) throw error;
 
@@ -493,7 +478,69 @@ export default function BienEtrePage() {
   }
 
   // =====================================================
-  // REPONDRE A UNE PUBLICATION
+  // SUPPRIMER SA PROPRE PUBLICATION
+  // =====================================================
+
+  async function handleDeletePost(post: AnonymousPost) {
+    if (!user) {
+      setPageError("Connecte-toi pour supprimer un message.");
+      return;
+    }
+
+    if (post.author_id !== user.id) {
+      setPageError("Tu peux supprimer uniquement tes propres messages.");
+      return;
+    }
+
+    const confirmed = window.confirm(
+      "Supprimer ton message ? Cette action est définitive."
+    );
+
+    if (!confirmed) return;
+
+    const postKey = String(post.id);
+
+    setDeletingPostId(post.id);
+    setPageError("");
+    setNotice("");
+
+    try {
+      const { data, error } = await supabase
+        .from("anonymous_posts")
+        .delete()
+        .eq("id", post.id)
+        .eq("author_id", user.id)
+        .select("id")
+        .maybeSingle();
+
+      if (error) throw error;
+
+      if (!data) {
+        throw new Error(
+          "Aucun message supprimé. Vérifie la politique RLS qui doit autoriser la suppression de tes propres messages."
+        );
+      }
+
+      setPosts((previous) =>
+        previous.filter((item) => String(item.id) !== postKey)
+      );
+
+      setRepliesByPost((previous) => {
+        const next = { ...previous };
+        delete next[postKey];
+        return next;
+      });
+
+      setNotice("Ton message a été supprimé.");
+    } catch (error) {
+      setPageError(getErrorMessage(error));
+    } finally {
+      setDeletingPostId(null);
+    }
+  }
+
+  // =====================================================
+  // RÉPONDRE À UNE PUBLICATION
   // =====================================================
 
   async function handleSendReply(
@@ -513,9 +560,7 @@ export default function BienEtrePage() {
     if (!text) return;
 
     if (text.length > 400) {
-      setPageError(
-        "La réponse ne doit pas dépasser 400 caractères."
-      );
+      setPageError("La réponse ne doit pas dépasser 400 caractères.");
       return;
     }
 
@@ -524,12 +569,10 @@ export default function BienEtrePage() {
     setNotice("");
 
     try {
-      const { error } = await supabase
-        .from("anonymous_replies")
-        .insert({
-          post_id: postId,
-          content: text,
-        });
+      const { error } = await supabase.from("anonymous_replies").insert({
+        post_id: postId,
+        content: text,
+      });
 
       if (error) throw error;
 
@@ -549,7 +592,7 @@ export default function BienEtrePage() {
   }
 
   // =====================================================
-  // FAQ ETUDIANTE AVEC GEMINI
+  // FAQ ÉTUDIANTE AVEC GEMINI
   // =====================================================
 
   async function askFaqAI(presetQuestion?: string) {
@@ -558,9 +601,7 @@ export default function BienEtrePage() {
     if (!question || faqLoading) return;
 
     if (question.length > 2000) {
-      setPageError(
-        "Ta question est trop longue. Réduis sa taille."
-      );
+      setPageError("Ta question est trop longue. Réduis sa taille.");
       return;
     }
 
@@ -569,15 +610,13 @@ export default function BienEtrePage() {
       return;
     }
 
-    const history = faqMessages
-      .slice(-8)
-      .map((message) => ({
-        role:
-          message.role === "user"
-            ? ("user" as const)
-            : ("assistant" as const),
-        text: message.text,
-      }));
+    const history = faqMessages.slice(-8).map((message) => ({
+      role:
+        message.role === "user"
+          ? ("user" as const)
+          : ("assistant" as const),
+      text: message.text,
+    }));
 
     setFaqMessages((previous) => [
       ...previous,
@@ -620,7 +659,7 @@ export default function BienEtrePage() {
   }
 
   // =====================================================
-  // ECRANS DE CHARGEMENT ET D'ACCES
+  // ÉCRANS DE CHARGEMENT ET D'ACCÈS
   // =====================================================
 
   if (loadingPage || accessState === "loading") {
@@ -663,7 +702,7 @@ export default function BienEtrePage() {
   }
 
   // =====================================================
-  // INTERFACE ETUDIANTE
+  // INTERFACE ÉTUDIANTE
   // =====================================================
 
   return (
@@ -740,7 +779,7 @@ export default function BienEtrePage() {
           </div>
         )}
 
-        {/* INFORMATION DE SOUTIEN */}
+        {/* INFORMATION DE SOUTIEN ET URGENCES */}
 
         <section className="rounded-3xl border border-rose-200 bg-rose-50 p-5 sm:p-6">
           <div className="flex items-start gap-3">
@@ -748,26 +787,70 @@ export default function BienEtrePage() {
               <PhoneCall className="h-6 w-6" />
             </div>
 
-            <div>
+            <div className="min-w-0 flex-1">
               <h2 className="font-bold text-rose-900">
                 Besoin de parler à quelqu'un ?
               </h2>
 
               <p className="mt-2 text-sm leading-6 text-rose-900/80">
-                Pour les coordonnées, horaires et services
-                d'écoute de l'école, vérifie les informations
-                auprès d'une source officielle de l'ENSA ou
-                de l'Université.
+                Pour les coordonnées et horaires des services d'écoute de
+                l'école, vérifie les informations auprès d'une source
+                officielle de l'ENSA ou de l'Université.
               </p>
 
-              <p className="mt-2 flex items-start gap-2 text-sm leading-6 text-rose-900/80">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <h3 className="mt-4 font-semibold text-rose-900">
+                Danger immédiat au Maroc ?
+              </h3>
 
+              <p className="mt-1 text-sm leading-6 text-rose-900/80">
+                Ces numéros sont couramment indiqués au Maroc, mais leur
+                validité et leur disponibilité à Tanger n'ont pas été
+                vérifiées ici. Vérifie-les auprès d'une source officielle
+                locale avant de publier cette page.
+              </p>
+
+              <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                <a
+                  href="tel:15"
+                  aria-label="Appeler le 15, Protection civile et secours"
+                  className="rounded-xl border border-rose-200 bg-white px-4 py-3 text-rose-900 hover:bg-rose-100"
+                >
+                  <span className="block text-lg font-bold">15</span>
+                  <span className="block text-xs">
+                    Protection civile / secours
+                  </span>
+                </a>
+
+                <a
+                  href="tel:19"
+                  aria-label="Appeler le 19, police en zone urbaine"
+                  className="rounded-xl border border-rose-200 bg-white px-4 py-3 text-rose-900 hover:bg-rose-100"
+                >
+                  <span className="block text-lg font-bold">19</span>
+                  <span className="block text-xs">
+                    Police — zone urbaine
+                  </span>
+                </a>
+
+                <a
+                  href="tel:177"
+                  aria-label="Appeler le 177, Gendarmerie Royale"
+                  className="rounded-xl border border-rose-200 bg-white px-4 py-3 text-rose-900 hover:bg-rose-100"
+                >
+                  <span className="block text-lg font-bold">177</span>
+                  <span className="block text-xs">
+                    Gendarmerie Royale — zones rurales ou hors agglomération
+                  </span>
+                </a>
+              </div>
+
+              <p className="mt-3 flex items-start gap-2 rounded-xl border border-rose-200 bg-white/70 p-3 text-xs leading-5 text-rose-900">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>
-                  En cas de danger immédiat, contacte les
-                  services d'urgence locaux ou rends-toi
-                  aux urgences. Vérifie les numéros auprès
-                  d'une source officielle de ta région.
+                  Ces numéros sont destinés aux urgences ; ce ne sont pas
+                  des lignes d'écoute psychologique. En cas de danger
+                  immédiat, contacte le service d'urgence adapté ou rends-toi
+                  aux urgences.
                 </span>
               </p>
             </div>
@@ -777,7 +860,7 @@ export default function BienEtrePage() {
         {/* COLONNES */}
 
         <div className="grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-2">
-          {/* COLONNE BIEN-ETRE */}
+          {/* COLONNE BIEN-ÊTRE */}
 
           <div className="min-w-0 space-y-6">
             {/* SUIVI PERSONNEL */}
@@ -800,10 +883,7 @@ export default function BienEtrePage() {
                 </span>
               </div>
 
-              <form
-                onSubmit={handleSaveStress}
-                className="space-y-4"
-              >
+              <form onSubmit={handleSaveStress} className="space-y-4">
                 <div>
                   <label
                     htmlFor="stress-level"
@@ -822,9 +902,7 @@ export default function BienEtrePage() {
                     max={5}
                     value={stressLevel}
                     onChange={(event) =>
-                      setStressLevel(
-                        Number(event.target.value)
-                      )
+                      setStressLevel(Number(event.target.value))
                     }
                     className="w-full accent-rose-600"
                   />
@@ -850,9 +928,7 @@ export default function BienEtrePage() {
                     maxLength={300}
                     placeholder="Ex. : révisions, DS, besoin d'une pause..."
                     value={stressNote}
-                    onChange={(event) =>
-                      setStressNote(event.target.value)
-                    }
+                    onChange={(event) => setStressNote(event.target.value)}
                     className={inputStyle}
                   />
 
@@ -870,9 +946,7 @@ export default function BienEtrePage() {
                     <Loader2 className="h-4 w-4 animate-spin" />
                   )}
 
-                  {savingLog
-                    ? "Enregistrement..."
-                    : "Enregistrer mon état"}
+                  {savingLog ? "Enregistrement..." : "Enregistrer mon état"}
                 </button>
               </form>
 
@@ -884,9 +958,8 @@ export default function BienEtrePage() {
 
                   {logs.map((log) => {
                     const stress =
-                      STRESS_LABELS[
-                        Number(log.stress_level)
-                      ] || STRESS_LABELS[3];
+                      STRESS_LABELS[Number(log.stress_level)] ||
+                      STRESS_LABELS[3];
 
                     return (
                       <article
@@ -914,9 +987,7 @@ export default function BienEtrePage() {
                         <button
                           type="button"
                           disabled={deletingLogId === log.id}
-                          onClick={() =>
-                            handleDeleteLog(log.id)
-                          }
+                          onClick={() => handleDeleteLog(log.id)}
                           aria-label="Supprimer cette entrée"
                           className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
                         >
@@ -935,11 +1006,9 @@ export default function BienEtrePage() {
               )}
 
               <p className="border-t border-slate-100 pt-3 text-xs leading-5 text-slate-500">
-                Pour garantir la confidentialité de cet
-                historique, la table{" "}
-                <code>wellness_logs</code> doit avoir des
-                politiques RLS qui limitent chaque étudiant
-                à ses propres lignes.
+                Pour garantir la confidentialité de cet historique, la
+                table <code>wellness_logs</code> doit avoir des politiques
+                RLS qui limitent chaque étudiant à ses propres lignes.
               </p>
             </section>
 
@@ -965,17 +1034,13 @@ export default function BienEtrePage() {
               </div>
 
               <div className="rounded-xl border border-indigo-100 bg-indigo-50 p-3 text-xs leading-5 text-indigo-900">
-                Le fil n'affiche pas ton nom. Cela ne
-                constitue pas une garantie d'anonymat
-                absolu : ne partage pas ton adresse, ton
-                numéro, ton mot de passe ou des détails qui
-                pourraient t'identifier.
+                Le fil n'affiche pas ton nom. Cela ne constitue pas une
+                garantie d'anonymat absolu : ne partage pas ton adresse,
+                ton numéro, ton mot de passe ou des détails qui pourraient
+                t'identifier.
               </div>
 
-              <form
-                onSubmit={handlePostAnonymous}
-                className="space-y-3"
-              >
+              <form onSubmit={handlePostAnonymous} className="space-y-3">
                 <label
                   htmlFor="post-category"
                   className="block text-xs font-medium text-slate-600"
@@ -986,9 +1051,7 @@ export default function BienEtrePage() {
                 <select
                   id="post-category"
                   value={postCategory}
-                  onChange={(event) =>
-                    setPostCategory(event.target.value)
-                  }
+                  onChange={(event) => setPostCategory(event.target.value)}
                   className={inputStyle}
                 >
                   <option value="Motivation & Examens">
@@ -1018,9 +1081,7 @@ export default function BienEtrePage() {
                   maxLength={400}
                   placeholder="Partage un conseil ou un mot d'encouragement..."
                   value={postContent}
-                  onChange={(event) =>
-                    setPostContent(event.target.value)
-                  }
+                  onChange={(event) => setPostContent(event.target.value)}
                   className={inputStyle}
                 />
 
@@ -1031,18 +1092,14 @@ export default function BienEtrePage() {
 
                   <button
                     type="submit"
-                    disabled={
-                      postingAnon || !postContent.trim()
-                    }
+                    disabled={postingAnon || !postContent.trim()}
                     className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {postingAnon && (
                       <Loader2 className="h-4 w-4 animate-spin" />
                     )}
 
-                    {postingAnon
-                      ? "Publication..."
-                      : "Publier"}
+                    {postingAnon ? "Publication..." : "Publier"}
                   </button>
                 </div>
               </form>
@@ -1057,17 +1114,14 @@ export default function BienEtrePage() {
                     </p>
 
                     <p className="mt-1 text-xs text-slate-500">
-                      Tu peux publier un message de soutien
-                      ou un conseil.
+                      Tu peux publier un message de soutien ou un conseil.
                     </p>
                   </div>
                 ) : (
                   posts.map((post) => {
                     const key = String(post.id);
-                    const replies =
-                      repliesByPost[key] || [];
-                    const replyOpen =
-                      String(openReplyPostId) === key;
+                    const replies = repliesByPost[key] || [];
+                    const replyOpen = String(openReplyPostId) === key;
 
                     return (
                       <article
@@ -1079,22 +1133,44 @@ export default function BienEtrePage() {
                             {post.category}
                           </span>
 
-                          <span className="text-[11px] text-slate-400">
-                            {formatLogDate(post.created_at)}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-[11px] text-slate-400">
+                              {formatLogDate(post.created_at)}
+                            </span>
+
+                            {post.author_id === user.id && (
+                              <button
+                                type="button"
+                                disabled={deletingPostId !== null}
+                                onClick={() =>
+                                  void handleDeletePost(post)
+                                }
+                                aria-label="Supprimer mon message"
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-[11px] font-medium text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {deletingPostId === post.id ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                )}
+
+                                {deletingPostId === post.id
+                                  ? "Suppression..."
+                                  : "Supprimer mon message"}
+                              </button>
+                            )}
+                          </div>
                         </div>
 
                         <p className="whitespace-pre-wrap break-words text-sm leading-6 text-slate-800">
                           {post.content}
                         </p>
 
-                        {post.category ===
-                          "Besoin d'encouragement" && (
+                        {post.category === "Besoin d'encouragement" && (
                           <p className="rounded-lg border border-rose-100 bg-rose-50 p-3 text-xs leading-5 text-rose-800">
-                            Si tu traverses une période
-                            difficile, essaie d'en parler à
-                            une personne de confiance ou à
-                            un service d'écoute vérifié.
+                            Si tu traverses une période difficile, essaie
+                            d'en parler à une personne de confiance ou à un
+                            service d'écoute vérifié.
                           </p>
                         )}
 
@@ -1119,24 +1195,19 @@ export default function BienEtrePage() {
                         <button
                           type="button"
                           onClick={() =>
-                            setOpenReplyPostId(
-                              replyOpen ? null : post.id
-                            )
+                            setOpenReplyPostId(replyOpen ? null : post.id)
                           }
                           className="inline-flex items-center gap-2 rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs font-medium text-indigo-700 hover:bg-indigo-50"
                         >
                           <CornerDownRight className="h-4 w-4" />
-                          {replyOpen ? "Fermer" : "Répondre"}{" "}
-                          ({replies.length})
+                          {replyOpen ? "Fermer" : "Répondre"} (
+                          {replies.length})
                         </button>
 
                         {replyOpen && (
                           <form
                             onSubmit={(event) =>
-                              handleSendReply(
-                                event,
-                                post.id
-                              )
+                              handleSendReply(event, post.id)
                             }
                             className="flex flex-col gap-2 sm:flex-row"
                           >
@@ -1144,17 +1215,12 @@ export default function BienEtrePage() {
                               type="text"
                               required
                               maxLength={400}
-                              value={
-                                replyDrafts[key] || ""
-                              }
+                              value={replyDrafts[key] || ""}
                               onChange={(event) =>
-                                setReplyDrafts(
-                                  (previous) => ({
-                                    ...previous,
-                                    [key]:
-                                      event.target.value,
-                                  })
-                                )
+                                setReplyDrafts((previous) => ({
+                                  ...previous,
+                                  [key]: event.target.value,
+                                }))
                               }
                               placeholder="Écris une réponse bienveillante..."
                               className={inputStyle}
@@ -1162,13 +1228,10 @@ export default function BienEtrePage() {
 
                             <button
                               type="submit"
-                              disabled={
-                                sendingReplyId === post.id
-                              }
+                              disabled={sendingReplyId === post.id}
                               className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
                             >
-                              {sendingReplyId ===
-                              post.id ? (
+                              {sendingReplyId === post.id ? (
                                 <Loader2 className="h-4 w-4 animate-spin" />
                               ) : (
                                 <Send className="h-4 w-4" />
@@ -1186,7 +1249,7 @@ export default function BienEtrePage() {
             </section>
           </div>
 
-          {/* ASSISTANT FAQ POUR ETUDIANTS */}
+          {/* ASSISTANT FAQ POUR ÉTUDIANTS */}
 
           <section className="flex min-h-[700px] min-w-0 flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm xl:sticky xl:top-24">
             <div className="bg-gradient-to-r from-blue-700 to-indigo-700 p-5 text-white">
@@ -1224,7 +1287,6 @@ export default function BienEtrePage() {
                   className="flex w-full items-start gap-2 rounded-xl border border-slate-200 bg-white p-3 text-left text-xs leading-5 text-slate-700 hover:border-blue-300 hover:bg-blue-50 disabled:opacity-50"
                 >
                   <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
-
                   <span>{question}</span>
                 </button>
               ))}
@@ -1291,18 +1353,14 @@ export default function BienEtrePage() {
                   rows={2}
                   maxLength={2000}
                   value={faqInput}
-                  onChange={(event) =>
-                    setFaqInput(event.target.value)
-                  }
+                  onChange={(event) => setFaqInput(event.target.value)}
                   placeholder="Pose une question sur la vie étudiante..."
                   className={`${inputStyle} resize-none`}
                 />
 
                 <button
                   type="submit"
-                  disabled={
-                    faqLoading || !faqInput.trim()
-                  }
+                  disabled={faqLoading || !faqInput.trim()}
                   aria-label="Envoyer la question"
                   className="rounded-xl bg-blue-600 p-3 text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
                 >
@@ -1315,11 +1373,10 @@ export default function BienEtrePage() {
               </div>
 
               <p className="mt-3 text-[11px] leading-5 text-slate-500">
-                Les réponses sont indicatives. L'assistant
-                n'est pas un service officiel et ne consulte
-                pas encore une base documentaire de
-                procédures validées. Vérifie les informations
-                importantes auprès de l'établissement.
+                Les réponses sont indicatives. L'assistant n'est pas un
+                service officiel et ne consulte pas encore une base
+                documentaire de procédures validées. Vérifie les
+                informations importantes auprès de l'établissement.
               </p>
             </form>
           </section>
