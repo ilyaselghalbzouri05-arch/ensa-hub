@@ -63,10 +63,6 @@ type CampusMapProps = {
   onPickHousingCoords?: (coords: [number, number]) => void;
 };
 
-/**
- * Zone volontairement large autour de Tanger.
- * À adapter si l’application doit afficher des logements hors de cette zone.
- */
 const TANGER_BOUNDS = {
   minLat: 35.5,
   maxLat: 35.95,
@@ -100,10 +96,6 @@ function safePlainText(value: unknown, maxLength = 120): string {
   return value.replace(/\s+/g, " ").trim().slice(0, maxLength);
 }
 
-/**
- * Accepte uniquement des coordonnées numériques situées dans la zone
- * approximative de Tanger.
- */
 function parseTangerCoords(value: unknown): [number, number] | null {
   if (!Array.isArray(value) || value.length !== 2) return null;
 
@@ -217,10 +209,6 @@ function escapeHtml(value: string) {
   });
 }
 
-/**
- * Leaflet divIcon reçoit du HTML. On échappe donc les données externes
- * avant de les insérer dans son contenu.
- */
 function createBusBadgeIcon(buses: string[]) {
   const shortBuses = buses.slice(0, 3).map((bus) => bus.slice(0, 12));
   const label = shortBuses.length > 0 ? shortBuses.join("·") : "BUS";
@@ -248,9 +236,7 @@ function parseOsrmGeometry(value: unknown): [number, number][] | null {
       return null;
     }
 
-    // OSRM renvoie [longitude, latitude].
     const parsed = parseTangerCoords([coordinate[1], coordinate[0]]);
-
     if (!parsed) return null;
     result.push(parsed);
   }
@@ -372,9 +358,7 @@ function distanceMeters(a: [number, number], b: [number, number]) {
 
   const h =
     Math.sin(dLat / 2) ** 2 +
-    Math.cos(lat1) *
-      Math.cos(lat2) *
-      Math.sin(dLon / 2) ** 2;
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
 
   return 2 * R * Math.asin(Math.sqrt(h));
 }
@@ -444,6 +428,93 @@ function PickLocationHandler({
   return null;
 }
 
+async function queryOsrmRoute(
+  osrmProfile: "foot" | "driving",
+  origin: [number, number],
+  destination: [number, number],
+  signal: AbortSignal
+): Promise<{
+  coords: [number, number][];
+  steps: RouteStep[];
+  info: RouteInfo;
+} | null> {
+  const url =
+    `https://router.project-osrm.org/route/v1/${osrmProfile}/` +
+    `${origin[1]},${origin[0]};${destination[1]},${destination[0]}` +
+    "?overview=full&geometries=geojson&steps=true";
+
+  const response = await fetch(url, { signal });
+  if (!response.ok) return null;
+
+  const data: unknown = await response.json();
+  if (
+    !isRecord(data) ||
+    data.code !== "Ok" ||
+    !Array.isArray(data.routes) ||
+    !isRecord(data.routes[0])
+  ) {
+    return null;
+  }
+
+  const route = data.routes[0];
+  const geometry = isRecord(route.geometry) ? route.geometry.coordinates : null;
+  const validatedCoords = parseOsrmGeometry(geometry);
+  const distance = Number(route.distance);
+  const duration = Number(route.duration);
+
+  if (
+    !validatedCoords ||
+    !Number.isFinite(distance) ||
+    distance < 0 ||
+    !Number.isFinite(duration) ||
+    duration < 0
+  ) {
+    return null;
+  }
+
+  const firstPoint = validatedCoords[0];
+  const lastPoint = validatedCoords[validatedCoords.length - 1];
+
+  if (
+    distanceMeters(firstPoint, origin) > 5000 ||
+    distanceMeters(lastPoint, destination) > 5000
+  ) {
+    return null;
+  }
+
+  const legs = Array.isArray(route.legs) ? route.legs : [];
+  const firstLeg = legs[0];
+  const rawSteps =
+    isRecord(firstLeg) && Array.isArray(firstLeg.steps) ? firstLeg.steps : [];
+
+  const steps: RouteStep[] = rawSteps.slice(0, 8).flatMap((rawStep): RouteStep[] => {
+    if (!isRecord(rawStep)) return [];
+    const maneuver = isRecord(rawStep.maneuver) ? rawStep.maneuver : {};
+    const type = safePlainText(maneuver.type, 40);
+    const roadName = safePlainText(rawStep.name, 80);
+    const stepDistance = Number(rawStep.distance);
+
+    if (!Number.isFinite(stepDistance) || stepDistance < 0) return [];
+
+    const instruction =
+      type === "arrive"
+        ? "Arrivée à destination"
+        : `${type || "Continuer"}${roadName ? ` sur ${roadName}` : ""}`;
+
+    return [{ instruction, distanceM: Math.round(stepDistance) }];
+  });
+
+  return {
+    coords: validatedCoords,
+    steps,
+    info: {
+      km: (distance / 1000).toFixed(2),
+      minutes: Math.max(1, Math.round(duration / 60)),
+      approximate: false,
+    },
+  };
+}
+
 export default function CampusMap({
   housingListings = [],
   selectedHousingId = null,
@@ -483,9 +554,7 @@ export default function CampusMap({
   const [routeInfo, setRouteInfo] = useState<RouteInfo | null>(null);
   const [showSteps, setShowSteps] = useState(false);
 
-  const [focusTarget, setFocusTarget] = useState<[number, number] | null>(
-    null
-  );
+  const [focusTarget, setFocusTarget] = useState<[number, number] | null>(null);
   const [boundsTarget, setBoundsTarget] = useState<
     [[number, number], [number, number]] | null
   >(null);
@@ -519,7 +588,6 @@ export default function CampusMap({
 
   useEffect(() => {
     if (!validDraftCoords) return;
-
     setBoundsTarget(null);
     setFocusTarget(validDraftCoords);
   }, [validDraftCoords]);
@@ -530,11 +598,6 @@ export default function CampusMap({
     }
   }, [pickingHousingCoords]);
 
-  /**
-   * Les coordonnées enregistrées sont prioritaires.
-   * Si elles manquent, la recherche externe utilise seulement le quartier
-   * (pas l'adresse précise) et est limitée à une requête par seconde.
-   */
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
@@ -551,28 +614,22 @@ export default function CampusMap({
 
     setResolvedHousingCoords((previous) => {
       const next: Record<string, [number, number]> = {};
-
       for (const [key, coords] of Object.entries(previous)) {
         if (activeKeys.has(key)) next[key] = coords;
       }
-
       return next;
     });
 
     const resolveListings = async () => {
       for (const listing of housingListings) {
         if (controller.signal.aborted) return;
-
-        // Ne remplace pas des coordonnées fournies et valides.
         if (parseTangerCoords(listing.coords)) continue;
 
-        // On ne transmet pas une adresse précise au géocodeur public.
         const neighborhood = safePlainText(listing.neighborhood, 100);
         if (!neighborhood) continue;
 
         const listingKey = listingLocationKey(listing);
         const searchKey = normalizeStopName(neighborhood);
-
         const cached = geocodeCacheRef.current[searchKey];
 
         if (cached) {
@@ -585,25 +642,20 @@ export default function CampusMap({
           continue;
         }
 
-        const fallbackEntry = Object.entries(
-          NEIGHBORHOOD_FALLBACKS
-        ).find(([fallbackName]) => searchKey.includes(fallbackName));
+        const fallbackEntry = Object.entries(NEIGHBORHOOD_FALLBACKS).find(
+          ([fallbackName]) => searchKey.includes(fallbackName)
+        );
 
         let resolvedCoords: [number, number] | null = null;
 
         try {
-          // Respecte un intervalle minimal entre les requêtes Nominatim.
           const delay = Math.max(
             0,
             1100 - (Date.now() - lastNominatimRequestRef.current)
           );
-
           if (delay > 0) {
-            await new Promise<void>((resolve) => {
-              setTimeout(resolve, delay);
-            });
+            await new Promise<void>((resolve) => setTimeout(resolve, delay));
           }
-
           if (controller.signal.aborted) return;
 
           lastNominatimRequestRef.current = Date.now();
@@ -631,17 +683,12 @@ export default function CampusMap({
 
           if (response.ok) {
             const data: unknown = await response.json();
-
             if (Array.isArray(data) && isRecord(data[0])) {
-              resolvedCoords = parseTangerCoords([
-                data[0].lat,
-                data[0].lon,
-              ]);
+              resolvedCoords = parseTangerCoords([data[0].lat, data[0].lon]);
             }
           }
         } catch {
           if (controller.signal.aborted) return;
-          // Le repli de quartier ci-dessous reste disponible.
         }
 
         if (!resolvedCoords && fallbackEntry) {
@@ -675,7 +722,6 @@ export default function CampusMap({
     const housingPoint = housingListings.find(
       (listing) => listing.id === selectedHousingId
     );
-
     if (!housingPoint) return;
 
     const pointId = `housing:${selectedHousingId}`;
@@ -683,9 +729,7 @@ export default function CampusMap({
 
     const pointCoords =
       parseTangerCoords(housingPoint.coords) ||
-      parseTangerCoords(
-        resolvedHousingCoords[listingLocationKey(housingPoint)]
-      );
+      parseTangerCoords(resolvedHousingCoords[listingLocationKey(housingPoint)]);
 
     if (pointCoords) {
       setBoundsTarget(null);
@@ -711,12 +755,7 @@ export default function CampusMap({
         setRouteInfo(null);
       }
     }
-  }, [
-    housingListings,
-    selectedHousingId,
-    selectedId,
-    onSelectHousing,
-  ]);
+  }, [housingListings, selectedHousingId, selectedId, onSelectHousing]);
 
   const housingPoints: CampusPoint[] = useMemo(() => {
     return housingListings.flatMap((listing): CampusPoint[] => {
@@ -763,9 +802,7 @@ export default function CampusMap({
     const normalizedQuery = normalizeStopName(query);
 
     return allPoints.filter((point) => {
-      const matchesCategory =
-        category === "all" || point.category === category;
-
+      const matchesCategory = category === "all" || point.category === category;
       const matchesQuery =
         !normalizedQuery ||
         normalizeStopName(point.name).includes(normalizedQuery) ||
@@ -776,11 +813,7 @@ export default function CampusMap({
   }, [allPoints, query, category]);
 
   const filteredOsmStops = useMemo(() => {
-    if (
-      !showOsmStops ||
-      category === "campus" ||
-      category === "logement"
-    ) {
+    if (!showOsmStops || category === "campus" || category === "logement") {
       return [];
     }
 
@@ -788,14 +821,11 @@ export default function CampusMap({
 
     return osmStops.filter((stop) => {
       const buses = getStopBuses(stop);
-
       if (!normalizedQuery) return true;
 
       return (
         normalizeStopName(stop.name).includes(normalizedQuery) ||
-        buses.some((bus) =>
-          normalizeStopName(bus).includes(normalizedQuery)
-        ) ||
+        buses.some((bus) => normalizeStopName(bus).includes(normalizedQuery)) ||
         String(stop.osm_id).includes(query.trim())
       );
     });
@@ -806,7 +836,6 @@ export default function CampusMap({
       const housingPoint = housingPoints.find(
         (point) => point.id === `housing:${selectedHousingId}`
       );
-
       if (housingPoint) return housingPoint;
     }
 
@@ -815,21 +844,12 @@ export default function CampusMap({
       allPoints.find((point) => point.id === selectedId) ||
       CAMPUS_POINTS[0]
     );
-  }, [
-    selectedHousingId,
-    housingPoints,
-    filteredPoints,
-    allPoints,
-    selectedId,
-  ]);
+  }, [selectedHousingId, housingPoints, filteredPoints, allPoints, selectedId]);
 
   const selectablePoints = useMemo(() => {
-    if (
-      filteredPoints.some((point) => point.id === selectedPoint.id)
-    ) {
+    if (filteredPoints.some((point) => point.id === selectedPoint.id)) {
       return filteredPoints;
     }
-
     return [selectedPoint, ...filteredPoints];
   }, [filteredPoints, selectedPoint]);
 
@@ -841,7 +861,6 @@ export default function CampusMap({
     ) {
       navigator.geolocation.clearWatch(watchIdRef.current);
     }
-
     watchIdRef.current = null;
   };
 
@@ -859,10 +878,7 @@ export default function CampusMap({
       return;
     }
 
-    if (
-      typeof navigator === "undefined" ||
-      !navigator.geolocation
-    ) {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
       setGpsStatus("GPS non supporté par ce navigateur.");
       return;
     }
@@ -890,7 +906,6 @@ export default function CampusMap({
           }
 
           const nextAccuracy = Number(position.coords.accuracy);
-
           setUserPos(coords);
           setAccuracy(
             Number.isFinite(nextAccuracy)
@@ -914,13 +929,9 @@ export default function CampusMap({
           setUserPos(null);
           setAccuracy(null);
 
-          if (error.code === 1) {
-            setGpsStatus("Autorisation GPS refusée.");
-          } else if (error.code === 2) {
-            setGpsStatus("Position GPS indisponible.");
-          } else {
-            setGpsStatus("Délai de recherche GPS dépassé.");
-          }
+          if (error.code === 1) setGpsStatus("Autorisation GPS refusée.");
+          else if (error.code === 2) setGpsStatus("Position GPS indisponible.");
+          else setGpsStatus("Délai de recherche GPS dépassé.");
         },
         {
           enableHighAccuracy: true,
@@ -937,13 +948,7 @@ export default function CampusMap({
 
   useEffect(() => {
     return () => {
-      if (
-        watchIdRef.current !== null &&
-        typeof navigator !== "undefined" &&
-        navigator.geolocation
-      ) {
-        navigator.geolocation.clearWatch(watchIdRef.current);
-      }
+      clearGPSWatch();
     };
   }, []);
 
@@ -973,10 +978,7 @@ export default function CampusMap({
     let active = true;
 
     const directDistance = distanceMeters(origin, selectedPoint.coords);
-    const fallbackCoords: [number, number][] = [
-      origin,
-      selectedPoint.coords,
-    ];
+    const fallbackCoords: [number, number][] = [origin, selectedPoint.coords];
     const fallbackInfo: RouteInfo = {
       km: (directDistance / 1000).toFixed(2),
       minutes: null,
@@ -990,126 +992,56 @@ export default function CampusMap({
     setShowSteps(false);
 
     const fetchRoute = async () => {
-      let nextCoords = fallbackCoords;
-      let nextSteps: RouteStep[] = [];
-      let nextInfo = fallbackInfo;
+      try {
+        const primary = await queryOsrmRoute(
+          profile,
+          origin,
+          selectedPoint.coords,
+          controller.signal
+        );
 
-      // Le serveur public OSRM est utilisé ici pour la voiture.
-      // Pour la marche, Google Maps est proposé comme itinéraire externe.
-      if (profile === "driving") {
-        try {
-          const url =
-            `https://router.project-osrm.org/route/v1/driving/` +
-            `${origin[1]},${origin[0]};${selectedPoint.coords[1]},${selectedPoint.coords[0]}` +
-            "?overview=full&geometries=geojson&steps=true";
+        const resolved =
+          primary ??
+          (profile === "foot"
+            ? await queryOsrmRoute(
+                "driving",
+                origin,
+                selectedPoint.coords,
+                controller.signal
+              )
+            : null);
 
-          const response = await fetch(url, {
-            signal: controller.signal,
-          });
+        if (!active || controller.signal.aborted) return;
 
-          if (!response.ok) {
-            throw new Error("Service d'itinéraire indisponible.");
-          }
-
-          const data: unknown = await response.json();
-
-          if (
-            !isRecord(data) ||
-            data.code !== "Ok" ||
-            !Array.isArray(data.routes) ||
-            !isRecord(data.routes[0])
-          ) {
-            throw new Error("Réponse d'itinéraire invalide.");
-          }
-
-          const route = data.routes[0];
-          const geometry = isRecord(route.geometry)
-            ? route.geometry.coordinates
-            : null;
-
-          const validatedCoords = parseOsrmGeometry(geometry);
-          const distance = Number(route.distance);
-          const duration = Number(route.duration);
-
-          if (
-            !validatedCoords ||
-            !Number.isFinite(distance) ||
-            distance < 0 ||
-            !Number.isFinite(duration) ||
-            duration < 0
-          ) {
-            throw new Error("Données d'itinéraire invalides.");
-          }
-
-          // Vérifie que la route reçue correspond bien à la zone demandée.
-          const firstPoint = validatedCoords[0];
-          const lastPoint = validatedCoords[validatedCoords.length - 1];
-
-          if (
-            distanceMeters(firstPoint, origin) > 5000 ||
-            distanceMeters(lastPoint, selectedPoint.coords) > 5000
-          ) {
-            throw new Error("L'itinéraire reçu ne correspond pas à la destination.");
-          }
-
-          const legs = Array.isArray(route.legs) ? route.legs : [];
-          const firstLeg = legs[0];
-          const rawSteps =
-            isRecord(firstLeg) && Array.isArray(firstLeg.steps)
-              ? firstLeg.steps
-              : [];
-
-          nextSteps = rawSteps
-            .slice(0, 8)
-            .flatMap((rawStep): RouteStep[] => {
-              if (!isRecord(rawStep)) return [];
-
-              const maneuver = isRecord(rawStep.maneuver)
-                ? rawStep.maneuver
-                : {};
-              const type = safePlainText(maneuver.type, 40);
-              const roadName = safePlainText(rawStep.name, 80);
-              const stepDistance = Number(rawStep.distance);
-
-              if (
-                !Number.isFinite(stepDistance) ||
-                stepDistance < 0
-              ) {
-                return [];
-              }
-
-              const instruction =
-                type === "arrive"
-                  ? "Arrivée à destination"
-                  : `${type || "Continuer"}${
-                      roadName ? ` sur ${roadName}` : ""
-                    }`;
-
-              return [
-                {
-                  instruction,
-                  distanceM: Math.round(stepDistance),
-                },
-              ];
-            });
-
-          nextCoords = validatedCoords;
-          nextInfo = {
-            km: (distance / 1000).toFixed(2),
-            minutes: Math.max(1, Math.round(duration / 60)),
-            approximate: false,
-          };
-        } catch {
-          // En cas d'erreur, on conserve la ligne directe pointillée.
+        if (resolved) {
+          setRouteCoords(resolved.coords);
+          setRouteSteps(resolved.steps);
+          setRouteInfo(
+            profile === "foot"
+              ? {
+                  ...resolved.info,
+                  minutes: Math.max(
+                    1,
+                    Math.round((Number(resolved.info.km) * 1000) / 80)
+                  ),
+                }
+              : resolved.info
+          );
+        } else {
+          setRouteCoords(fallbackCoords);
+          setRouteSteps([]);
+          setRouteInfo(fallbackInfo);
+        }
+      } catch {
+        if (!active || controller.signal.aborted) return;
+        setRouteCoords(fallbackCoords);
+        setRouteSteps([]);
+        setRouteInfo(fallbackInfo);
+      } finally {
+        if (active && !controller.signal.aborted) {
+          setRouteLoading(false);
         }
       }
-
-      if (!active || controller.signal.aborted) return;
-
-      setRouteCoords(nextCoords);
-      setRouteSteps(nextSteps);
-      setRouteInfo(nextInfo);
-      setRouteLoading(false);
     };
 
     void fetchRoute();
@@ -1145,8 +1077,7 @@ export default function CampusMap({
     <div className="space-y-3">
       {pickingHousingCoords && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
-          Clique sur la carte pour placer le logement dans la zone de
-          Tanger.
+          Clique sur la carte pour placer le logement dans la zone de Tanger.
         </div>
       )}
 
@@ -1164,8 +1095,7 @@ export default function CampusMap({
           role="alert"
           className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
         >
-          Les coordonnées provisoires sont invalides ou hors de la zone
-          de Tanger.
+          Les coordonnées provisoires sont invalides ou hors de la zone de Tanger.
         </div>
       )}
 
@@ -1194,9 +1124,7 @@ export default function CampusMap({
               aria-pressed={category === value}
               onClick={() => setCategory(value)}
               className={`px-2.5 py-1.5 ${
-                category === value
-                  ? "bg-blue-600 text-white"
-                  : "text-slate-700"
+                category === value ? "bg-blue-600 text-white" : "text-slate-700"
               }`}
             >
               {label}
@@ -1220,9 +1148,7 @@ export default function CampusMap({
         <button
           type="button"
           onClick={() =>
-            setMapLayer((layer) =>
-              layer === "osm" ? "satellite" : "osm"
-            )
+            setMapLayer((layer) => (layer === "osm" ? "satellite" : "osm"))
           }
           className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-800 hover:bg-slate-100"
         >
@@ -1261,10 +1187,7 @@ export default function CampusMap({
             value={selectedPoint.id}
             onChange={(event) => {
               const pointId = event.target.value;
-              const point = allPoints.find(
-                (item) => item.id === pointId
-              );
-
+              const point = allPoints.find((item) => item.id === pointId);
               if (!point) return;
 
               setSelectedId(pointId);
@@ -1298,9 +1221,7 @@ export default function CampusMap({
               aria-pressed={profile === "foot"}
               onClick={() => setProfile("foot")}
               className={`px-2.5 py-1.5 ${
-                profile === "foot"
-                  ? "bg-slate-900 text-white"
-                  : "text-slate-700"
+                profile === "foot" ? "bg-slate-900 text-white" : "text-slate-700"
               }`}
             >
               À pied
@@ -1348,8 +1269,8 @@ export default function CampusMap({
           {routeEnabled && routeInfo && (
             <span className="font-semibold text-blue-700">
               {routeInfo.approximate
-                ? `Distance directe approximative : ${routeInfo.km} km`
-                : `${routeInfo.km} km • ~${routeInfo.minutes ?? 1} min`}
+                ? `Approx. directe : ${routeInfo.km} km`
+                : `Itinéraire : ${routeInfo.km} km • ~${routeInfo.minutes ?? 1} min`}
             </span>
           )}
 
@@ -1374,11 +1295,17 @@ export default function CampusMap({
         </div>
       </div>
 
+      {userPos && accuracy !== null && accuracy > 50 && (
+        <p className="rounded-xl border border-slate-200 bg-slate-100 px-3 py-2 text-xs text-slate-700">
+          Précision GPS actuelle : ±{accuracy} m. La distance est calculée sur les
+          routes/chemins disponibles, mais le point de départ peut varier.
+        </p>
+      )}
+
       {routeEnabled && routeInfo?.approximate && (
         <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
-          Le tracé pointillé est une ligne directe, pas un itinéraire réel.
-          Pour un trajet à pied ou si le calcul routier échoue, vérifie le
-          trajet dans Google Maps.
+          Le calcul routier n&apos;a pas pu aboutir : le tracé pointillé est une
+          ligne directe. Vérifie l&apos;itinéraire dans Google Maps.
         </p>
       )}
 
@@ -1401,17 +1328,12 @@ export default function CampusMap({
             />
           )}
 
-          <MapController
-            focusTarget={focusTarget}
-            boundsTarget={boundsTarget}
-          />
+          <MapController focusTarget={focusTarget} boundsTarget={boundsTarget} />
 
           <PickLocationHandler
             enabled={pickingHousingCoords}
             onPick={onPickHousingCoords}
-            onPickError={(message) =>
-              setLocationPickError(message || "")
-            }
+            onPickError={(message) => setLocationPickError(message || "")}
           />
 
           {routeEnabled && routeCoords.length > 1 && (
@@ -1499,9 +1421,7 @@ export default function CampusMap({
                     setSelectedId(point.id);
 
                     if (isHousing) {
-                      onSelectHousing?.(
-                        point.id.replace("housing:", "")
-                      );
+                      onSelectHousing?.(point.id.replace("housing:", ""));
                     } else {
                       onSelectHousing?.(null);
                     }
@@ -1518,9 +1438,7 @@ export default function CampusMap({
               >
                 <Popup>
                   <div className="text-xs">
-                    <p className="font-bold text-slate-900">
-                      {point.name}
-                    </p>
+                    <p className="font-bold text-slate-900">{point.name}</p>
                     <p className="mt-1 text-slate-600">{point.desc}</p>
                   </div>
                 </Popup>
@@ -1540,9 +1458,7 @@ export default function CampusMap({
             {routeSteps.map((step, index) => (
               <li key={`${index}-${step.instruction}`}>
                 {step.instruction}{" "}
-                <span className="text-slate-400">
-                  ({step.distanceM} m)
-                </span>
+                <span className="text-slate-400">({step.distanceM} m)</span>
               </li>
             ))}
           </ol>
