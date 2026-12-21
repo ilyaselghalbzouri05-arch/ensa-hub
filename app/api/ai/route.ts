@@ -14,6 +14,8 @@ const MAX_CONTEXT_LENGTH = 15000;
 const MAX_HISTORY_MESSAGES = 10;
 const MAX_REQUEST_BYTES = 256 * 1024;
 
+const DEFAULT_DOCUMENTS_BUCKET = "academic-files";
+
 const ALLOWED_INLINE_MIMES = new Set([
   "application/pdf",
   "image/png",
@@ -283,11 +285,8 @@ async function loadStudentDocument(
   const { url, key } = getSupabaseConfig();
 
   const allowedBucket =
-    process.env.SUPABASE_DOCUMENTS_BUCKET?.trim();
-
-  if (!allowedBucket) {
-    throw new Error("BUCKET_CONFIGURATION_ERROR");
-  }
+    process.env.SUPABASE_DOCUMENTS_BUCKET?.trim() ||
+    DEFAULT_DOCUMENTS_BUCKET;
 
   let parsedUrl: URL;
 
@@ -982,20 +981,27 @@ function cleanHistory(history: unknown): AIMessage[] {
 
   const messages: AIMessage[] = [];
 
-  for (const item of history.slice(
-    -MAX_HISTORY_MESSAGES
-  )) {
-    if (!item || typeof item.text !== "string") {
+  for (const item of history.slice(-MAX_HISTORY_MESSAGES)) {
+    if (!item || typeof item !== "object") {
       continue;
     }
 
-    const text = item.text.trim().slice(0, 3000);
+    const record = item as {
+      role?: unknown;
+      text?: unknown;
+    };
+
+    if (typeof record.text !== "string") {
+      continue;
+    }
+
+    const text = record.text.trim().slice(0, 3000);
 
     if (!text) {
       continue;
     }
 
-    if (item.role === "user") {
+    if (record.role === "user") {
       messages.push({
         role: "user",
         text,
@@ -1003,8 +1009,8 @@ function cleanHistory(history: unknown): AIMessage[] {
     }
 
     if (
-      item.role === "model" ||
-      item.role === "assistant"
+      record.role === "model" ||
+      record.role === "assistant"
     ) {
       messages.push({
         role: "model",
@@ -1279,27 +1285,10 @@ export async function POST(req: NextRequest) {
         const message =
           error instanceof Error ? error.message : "";
 
-        if (message === "BUCKET_CONFIGURATION_ERROR") {
-          return jsonResponse(
-            {
-              error:
-                "Le stockage des documents doit être configuré.",
-            },
-            500
-          );
-        }
-
         if (message === "INVALID_FILE_URL") {
-          return jsonResponse(
-            {
-              error:
-                "Ce document ne provient pas du stockage autorisé.",
-            },
-            400
-          );
-        }
-
-        if (message === "DOCUMENT_TOO_LARGE") {
+          fileWarning =
+            "Ce document ne provient pas du stockage autorisé.";
+        } else if (message === "DOCUMENT_TOO_LARGE") {
           fileWarning =
             "Le document dépasse la limite de 4 Mo.";
         } else if (message === "UNSUPPORTED_FILE") {
@@ -1307,7 +1296,7 @@ export async function POST(req: NextRequest) {
             "Format de fichier non pris en charge.";
         } else {
           fileWarning =
-            "Le document est inaccessible ou son accès n'est pas autorisé.";
+            "Le fichier joint n'a pas pu être récupéré dans le stockage.";
         }
 
         if (!cleanContext) {
