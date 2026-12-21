@@ -918,7 +918,7 @@ export default function AcademiquePage() {
 
             <Link href="/" className="flex items-center gap-3">
               <img
-                src="/logo-ensa.png"
+                src="/logo-ensa-tanger.png"
                 alt="Logo ENSA Tanger"
                 className="h-10 w-10 rounded-xl border border-slate-200 bg-white object-contain p-1"
                 onError={(e) => {
