@@ -907,35 +907,33 @@ export default function AcademiquePage() {
 
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-[1500px] items-center justify-between gap-4 px-4 py-4 sm:px-8">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-4">
             <Link
               href="/"
               aria-label="Retour à l'accueil"
-              className="rounded-xl border border-slate-200 p-2.5 text-slate-600 hover:bg-slate-100"
+              className="inline-flex items-center gap-3 rounded-2xl bg-slate-100 px-4 py-2.5 text-slate-700 transition hover:bg-slate-200/80"
             >
-              <ArrowLeft className="h-5 w-5" />
-            </Link>
+              <ArrowLeft className="h-5 w-5 shrink-0" />
 
-            <Link href="/" className="flex items-center gap-3">
               <img
                 src="/logo-ensa-tanger.png"
                 alt="Logo ENSA Tanger"
-                className="h-10 w-10 rounded-xl border border-slate-200 bg-white object-contain p-1"
+                className="h-10 w-auto object-contain"
                 onError={(e) => {
                   e.currentTarget.style.display = "none";
                 }}
               />
-
-              <div>
-                <h1 className="text-lg font-black tracking-tight text-blue-700 sm:text-xl">
-                  ENSA Tanger Life
-                </h1>
-
-                <p className="text-xs text-slate-500">
-                  Espace académique étudiant
-                </p>
-              </div>
             </Link>
+
+            <div>
+              <h1 className="text-lg font-black tracking-tight text-blue-700 sm:text-xl">
+                ENSA Tanger Life
+              </h1>
+
+              <p className="text-xs text-slate-500">
+                Espace académique étudiant
+              </p>
+            </div>
           </div>
 
           <div className="flex items-center gap-3">
