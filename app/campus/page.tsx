@@ -1,19 +1,10 @@
 "use client";
 
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  type FormEvent,
-} from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import type { User } from "@supabase/supabase-js";
-
 import { supabase } from "@/lib/supabase";
 import type { HousingListingPin } from "@/components/CampusMap";
-
 import {
   ArrowLeft,
   MapPin,
@@ -26,153 +17,22 @@ import {
   Navigation,
   Crosshair,
   X,
-  LogIn,
-  Loader2,
 } from "lucide-react";
 
 const CampusMap = dynamic(() => import("@/components/CampusMap"), {
   ssr: false,
   loading: () => (
-    <div className="flex h-[420px] w-full items-center justify-center rounded-xl bg-slate-100 text-sm text-slate-500">
+    <div className="h-[420px] w-full rounded-xl bg-slate-100 flex items-center justify-center text-sm text-slate-500">
       Chargement de la carte interactive de l&apos;ENSA Tanger...
     </div>
   ),
 });
 
-const STUDENT_EMAIL_REGEX = /^[^@\s]+@etu\.uae\.ac\.ma$/i;
-
-const TANGER_BOUNDS = {
-  minLat: 35.5,
-  maxLat: 35.95,
-  minLon: -6.15,
-  maxLon: -5.55,
-};
-
-type AccessState = "loading" | "allowed" | "denied" | "error";
-
-type HousingRow = {
-  id: string | number;
-  author_id?: string | null;
-  title?: string | null;
-  price_dh?: number | string | null;
-  location?: string | null;
-  description?: string | null;
-  contact_info?: string | null;
-  coords?: unknown;
-  created_at?: string;
-};
-
-type HousingInsert = {
-  title: string;
-  price_dh: number;
-  location: string;
-  description: string;
-  contact_info: string;
-  author_id: string;
-  coords?: [number, number];
-};
-
-type LostFoundRow = {
-  id: string | number;
-  author_id?: string | null;
-  type?: string | null;
-  title?: string | null;
-  location?: string | null;
-  description?: string | null;
-  contact_info?: string | null;
-  status?: string | null;
-  created_at?: string;
-};
-
-type LostFoundInsert = {
-  type: "lost" | "found";
-  title: string;
-  location: string;
-  description: string;
-  contact_info: string;
-  status: "open";
-  author_id: string;
-};
-
-function isConfirmedStudent(user: User | null): boolean {
-  const email = user?.email?.trim().toLowerCase();
-  return Boolean(
-    user?.email_confirmed_at && email && STUDENT_EMAIL_REGEX.test(email)
-  );
-}
-
-function parseTangerCoords(value: unknown): [number, number] | null {
-  if (!Array.isArray(value) || value.length !== 2) return null;
-  const [rawLat, rawLon] = value;
-
-  if (
-    (typeof rawLat !== "number" && typeof rawLat !== "string") ||
-    (typeof rawLon !== "number" && typeof rawLon !== "string") ||
-    (typeof rawLat === "string" && rawLat.trim() === "") ||
-    (typeof rawLon === "string" && rawLon.trim() === "")
-  ) {
-    return null;
-  }
-
-  const lat = Number(rawLat);
-  const lon = Number(rawLon);
-
-  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
-  if (
-    lat < TANGER_BOUNDS.minLat ||
-    lat > TANGER_BOUNDS.maxLat ||
-    lon < TANGER_BOUNDS.minLon ||
-    lon > TANGER_BOUNDS.maxLon
-  ) {
-    return null;
-  }
-
-  return [Number(lat.toFixed(6)), Number(lon.toFixed(6))];
-}
-
-function cleanText(value: unknown, maxLength = 500): string {
-  if (typeof value !== "string") return "";
-  return value.trim().slice(0, maxLength);
-}
-
-function formatRent(value: unknown): string {
-  if (
-    (typeof value !== "number" && typeof value !== "string") ||
-    String(value).trim() === ""
-  ) {
-    return "Loyer non renseigné";
-  }
-
-  const amount = Number(value);
-  if (!Number.isFinite(amount) || amount <= 0 || amount > 100000) {
-    return "Loyer à vérifier";
-  }
-
-  return `${new Intl.NumberFormat("fr-FR", {
-    maximumFractionDigits: 2,
-  }).format(amount)} DH`;
-}
-
-function getErrorMessage(error: unknown): string {
-  if (
-    error &&
-    typeof error === "object" &&
-    "message" in error &&
-    typeof error.message === "string"
-  ) {
-    return error.message;
-  }
-  return "Une erreur est survenue. Réessaie.";
-}
-
 export default function CampusPage() {
-  const [user, setUser] = useState<User | null>(null);
-  const [accessState, setAccessState] = useState<AccessState>("loading");
-  const [loadingPage, setLoadingPage] = useState(true);
-  const [pageError, setPageError] = useState("");
+  const [user, setUser] = useState<any>(null);
 
-  // Logements
-  const [housings, setHousings] = useState<HousingRow[]>([]);
+  // États Logements
+  const [housings, setHousings] = useState<any[]>([]);
   const [selectedHousingId, setSelectedHousingId] = useState<string | null>(null);
   const [hTitle, setHTitle] = useState("");
   const [hPrice, setHPrice] = useState("");
@@ -187,9 +47,9 @@ export default function CampusPage() {
   const [postingHousing, setPostingHousing] = useState(false);
   const [deletingHousingId, setDeletingHousingId] = useState<string | number | null>(null);
 
-  // Objets perdus / trouvés
-  const [lostItems, setLostItems] = useState<LostFoundRow[]>([]);
-  const [lType, setLType] = useState<"lost" | "found">("lost");
+  // États Objets Perdus / Trouvés
+  const [lostItems, setLostItems] = useState<any[]>([]);
+  const [lType, setLType] = useState("lost");
   const [lTitle, setLTitle] = useState("");
   const [lLocation, setLLocation] = useState("");
   const [lDesc, setLDesc] = useState("");
@@ -198,558 +58,276 @@ export default function CampusPage() {
   const [deletingLostId, setDeletingLostId] = useState<string | number | null>(null);
   const [resolvingId, setResolvingId] = useState<string | number | null>(null);
 
-  const fetchCampusData = useCallback(async (showInitialLoader = false) => {
-    if (showInitialLoader) setLoadingPage(true);
-    setPageError("");
+  const fetchCampusData = async () => {
+    const { data: authData } = await supabase.auth.getUser();
+    setUser(authData.user ?? null);
 
-    try {
-      const { data: authData, error: authError } = await supabase.auth.getUser();
-      if (authError) throw authError;
+    const [housingRes, lostRes] = await Promise.all([
+      supabase.from("housing_listings").select("*").order("created_at", { ascending: false }),
+      supabase.from("lost_and_found").select("*").order("created_at", { ascending: false }),
+    ]);
 
-      const currentUser = authData.user ?? null;
-      setUser(currentUser);
+    const housingData = housingRes.data || [];
+    setHousings(housingData);
+    setLostItems(lostRes.data || []);
 
-      if (!isConfirmedStudent(currentUser)) {
-        setAccessState("denied");
-        setHousings([]);
-        setLostItems([]);
-        setSelectedHousingId(null);
-        return;
-      }
+    setSelectedHousingId((prev) =>
+      prev && housingData.some((h) => String(h.id) === String(prev)) ? prev : null
+    );
+  };
 
-      setAccessState("allowed");
-
-      const [housingRes, lostRes] = await Promise.all([
-        supabase
-          .from("housing_listings")
-          .select("*")
-          .order("created_at", { ascending: false }),
-        supabase
-          .from("lost_and_found")
-          .select("*")
-          .order("created_at", { ascending: false }),
-      ]);
-
-      const messages: string[] = [];
-      const housingData = housingRes.error ? [] : ((housingRes.data || []) as HousingRow[]);
-      const lostData = lostRes.error ? [] : ((lostRes.data || []) as LostFoundRow[]);
-
-      setHousings(housingData);
-      setLostItems(lostData);
-
-      if (housingRes.error) {
-        messages.push("Impossible de charger les annonces de logement (RLS).");
-      }
-      if (lostRes.error) {
-        messages.push("Impossible de charger les objets perdus/trouvés (RLS).");
-      }
-
-      setSelectedHousingId((previous) =>
-        previous && housingData.some((h) => String(h.id) === String(previous))
-          ? previous
-          : null
-      );
-
-      if (messages.length > 0) setPageError(messages.join(" "));
-    } catch (error) {
-      setAccessState("error");
-      setPageError(getErrorMessage(error));
-      setUser(null);
-      setHousings([]);
-      setLostItems([]);
-      setSelectedHousingId(null);
-    } finally {
-      if (showInitialLoader) setLoadingPage(false);
-    }
+  useEffect(() => {
+    fetchCampusData();
   }, []);
 
   useEffect(() => {
-    void fetchCampusData(true);
-    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === "SIGNED_OUT") {
-        setUser(null);
-        setAccessState("denied");
-        setHousings([]);
-        setLostItems([]);
-        setSelectedHousingId(null);
-        return;
-      }
-      if (
-        event === "SIGNED_IN" ||
-        event === "TOKEN_REFRESHED" ||
-        event === "USER_UPDATED"
-      ) {
-        setUser(session?.user ?? null);
-        if (refreshTimer) clearTimeout(refreshTimer);
-        refreshTimer = setTimeout(() => {
-          void fetchCampusData(false);
-        }, 0);
-      }
-    });
-
-    return () => {
-      if (refreshTimer) clearTimeout(refreshTimer);
-      subscription.unsubscribe();
-    };
-  }, [fetchCampusData]);
-
-  const isStudent = isConfirmedStudent(user);
-
-  const requireStudent = async (): Promise<User | null> => {
-    try {
-      const { data, error } = await supabase.auth.getUser();
-      if (error) throw error;
-      const currentUser = data.user ?? null;
-      setUser(currentUser);
-
-      if (!isConfirmedStudent(currentUser)) {
-        setAccessState("denied");
-        setHousings([]);
-        setLostItems([]);
-        setSelectedHousingId(null);
-        alert("Action réservée aux étudiants @etu.uae.ac.ma confirmés.");
-        return null;
-      }
-      setAccessState("allowed");
-      return currentUser;
-    } catch (error) {
-      alert(`Impossible de vérifier ton compte : ${getErrorMessage(error)}`);
-      return null;
-    }
-  };
-
-  const setHousingCoordinates = (value: [number, number] | null) => {
-    const coords = value ? parseTangerCoords(value) : null;
-    setHCoords(coords);
-    if (coords) {
-      setHLatInput(String(coords[0]));
-      setHLonInput(String(coords[1]));
+    if (hCoords) {
+      setHLatInput(String(hCoords[0]));
+      setHLonInput(String(hCoords[1]));
     } else {
       setHLatInput("");
       setHLonInput("");
     }
-  };
+  }, [hCoords]);
 
   const applyManualCoords = (latStr: string, lonStr: string) => {
     setHLatInput(latStr);
     setHLonInput(lonStr);
-    if (latStr.trim() === "" && lonStr.trim() === "") {
+    const lat = Number(latStr);
+    const lon = Number(lonStr);
+    if (
+      latStr.trim() !== "" &&
+      lonStr.trim() !== "" &&
+      Number.isFinite(lat) &&
+      Number.isFinite(lon) &&
+      lat >= -90 &&
+      lat <= 90 &&
+      lon >= -180 &&
+      lon <= 180
+    ) {
+      setHCoords([Number(lat.toFixed(6)), Number(lon.toFixed(6))]);
+    } else if (latStr.trim() === "" && lonStr.trim() === "") {
       setHCoords(null);
-      return;
     }
-    setHCoords(parseTangerCoords([latStr, lonStr]));
   };
 
+  // Conversion des annonces Supabase vers le format attendu par CampusMap
   const housingPins: HousingListingPin[] = useMemo(
     () =>
-      housings.map((housing) => ({
-        id: String(housing.id),
-        title: cleanText(housing.title, 100) || undefined,
-        rent: housing.price_dh ?? undefined,
-        neighborhood: cleanText(housing.location, 120) || undefined,
-        address: cleanText(housing.location, 120) || undefined,
-        details: cleanText(housing.description, 500) || undefined,
-        contact: cleanText(housing.contact_info, 120) || undefined,
-        coords: parseTangerCoords(housing.coords),
+      housings.map((h) => ({
+        id: String(h.id),
+        title: h.title,
+        rent: h.price_dh,
+        neighborhood: h.location,
+        address: h.location,
+        details: h.description,
+        contact: h.contact_info,
+        coords:
+          Array.isArray(h.coords) && h.coords.length === 2
+            ? [Number(h.coords[0]), Number(h.coords[1])]
+            : null,
       })),
     [housings]
   );
 
+  const requireAuth = () => {
+    if (!user) {
+      alert("Veuillez vous connecter pour supprimer une annonce.");
+      return false;
+    }
+    return true;
+  };
+
   const handleUseCurrentGpsForHousing = () => {
-    if (typeof navigator === "undefined" || !navigator.geolocation) {
-      alert("Géolocalisation non supportée.");
+    if (!navigator.geolocation) {
+      alert("La géolocalisation n'est pas supportée par ce navigateur.");
       return;
     }
     setLocatingHousing(true);
     navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const coords = parseTangerCoords([
-          position.coords.latitude,
-          position.coords.longitude,
+      (pos) => {
+        setHCoords([
+          Number(pos.coords.latitude.toFixed(6)),
+          Number(pos.coords.longitude.toFixed(6)),
         ]);
-        if (!coords) {
-          alert("Position GPS hors de la zone approximative de Tanger.");
-          setLocatingHousing(false);
-          return;
-        }
-        setHousingCoordinates(coords);
         setPickingHousingCoords(false);
         setLocatingHousing(false);
       },
-      (error) => {
-        alert(`Erreur GPS : ${error.message}`);
+      (err) => {
+        alert("Impossible de récupérer la position GPS : " + err.message);
         setLocatingHousing(false);
       },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 3000 }
+      { enableHighAccuracy: true, timeout: 12000 }
     );
   };
 
-  const handleAddHousing = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (postingHousing) return;
-
-    const currentUser = await requireStudent();
-    if (!currentUser) return;
-
-    const title = hTitle.trim();
-    const location = hLocation.trim();
-    const description = hDesc.trim();
-    const contact = hContact.trim();
-    const price = Number(hPrice);
-
-    if (!title || title.length > 100) {
-      alert("Titre obligatoire (max 100 caractères).");
-      return;
-    }
-    if (!Number.isSafeInteger(price) || price < 1 || price > 100000) {
-      alert("Loyer invalide (1 à 100 000 DH).");
-      return;
-    }
-    if (!location || location.length > 120) {
-      alert("Quartier obligatoire (max 120 caractères).");
-      return;
-    }
-    if (description.length > 1000) {
-      alert("Description trop longue (max 1 000 caractères).");
-      return;
-    }
-    if (!contact || contact.length > 120) {
-      alert("Contact obligatoire (max 120 caractères).");
-      return;
-    }
-
-    const hasCoordinateInput = hLatInput.trim() !== "" || hLonInput.trim() !== "";
-    let coords: [number, number] | null = null;
-
-    if (hasCoordinateInput) {
-      if (hLatInput.trim() === "" || hLonInput.trim() === "") {
-        alert("Saisis latitude et longitude.");
-        return;
-      }
-      coords = parseTangerCoords([hLatInput, hLonInput]);
-      if (!coords) {
-        alert("Coordonnées invalides ou hors de Tanger.");
-        return;
-      }
-    } else if (hCoords) {
-      coords = parseTangerCoords(hCoords);
-      if (!coords) {
-        alert("Position invalide ou hors de Tanger.");
-        return;
-      }
-    }
-
+  // Publier une annonce logement
+  const handleAddHousing = async (e: React.FormEvent) => {
+    e.preventDefault();
     setPostingHousing(true);
     try {
-      const payload: HousingInsert = {
-        title,
-        price_dh: price,
-        location,
-        description,
-        contact_info: contact,
-        author_id: currentUser.id,
-        ...(coords ? { coords } : {}),
+      const payload: Record<string, any> = {
+        title: hTitle.trim(),
+        price_dh: parseInt(hPrice, 10) || 0,
+        location: hLocation.trim(),
+        description: hDesc.trim(),
+        contact_info: hContact.trim(),
       };
+      if (user?.id) payload.author_id = user.id;
+      if (hCoords) payload.coords = hCoords;
 
       const { data, error } = await supabase
         .from("housing_listings")
         .insert(payload)
         .select()
         .single();
-
       if (error) throw error;
 
       setHTitle("");
       setHPrice("");
       setHDesc("");
       setHContact("");
-      setHousingCoordinates(null);
+      setHCoords(null);
+      setHLatInput("");
+      setHLonInput("");
       setPickingHousingCoords(false);
 
-      if (data?.id !== undefined && data?.id !== null) {
-        const createdHousing = data as HousingRow;
-        setHousings((prev) => [createdHousing, ...prev]);
-        setSelectedHousingId(String(createdHousing.id));
+      if (data?.id) {
+        setHousings((prev) => [data, ...prev]);
+        setSelectedHousingId(String(data.id));
       } else {
-        await fetchCampusData(false);
+        await fetchCampusData();
       }
-    } catch (error) {
-      alert(`Erreur publication logement : ${getErrorMessage(error)}`);
+    } catch (err: any) {
+      alert("Erreur publication logement : " + err.message);
     } finally {
       setPostingHousing(false);
     }
   };
 
+  // Supprimer une annonce logement (retire aussi le marqueur GPS immédiatement)
   const handleDeleteHousing = async (id: string | number) => {
-    const currentUser = await requireStudent();
-    if (!currentUser) return;
-
-    const listing = housings.find((h) => String(h.id) === String(id));
-    if (!listing || listing.author_id !== currentUser.id) {
-      alert("Tu peux supprimer uniquement ta propre annonce.");
-      return;
-    }
+    if (!requireAuth()) return;
     if (!window.confirm("Voulez-vous vraiment supprimer cette annonce ?")) return;
 
     setDeletingHousingId(id);
     try {
-      const { data, error } = await supabase
-        .from("housing_listings")
-        .delete()
-        .eq("id", id)
-        .eq("author_id", currentUser.id)
-        .select("id")
-        .maybeSingle();
-
+      const { error } = await supabase.from("housing_listings").delete().eq("id", id);
       if (error) throw error;
-      if (!data) throw new Error("Aucune annonce supprimée (RLS).");
 
-      setHousings((prev) => prev.filter((h) => String(h.id) !== String(id)));
-      setSelectedHousingId((prev) => (prev && String(prev) === String(id) ? null : prev));
-    } catch (error) {
-      alert(`Erreur suppression : ${getErrorMessage(error)}`);
+      setHousings((prev) => prev.filter((item) => item.id !== id));
+      setSelectedHousingId((prev) => (prev === String(id) ? null : prev));
+    } catch (err: any) {
+      alert("Erreur suppression : " + err.message);
     } finally {
       setDeletingHousingId(null);
     }
   };
 
-  const handleAddLostItem = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (postingLost) return;
-
-    const currentUser = await requireStudent();
-    if (!currentUser) return;
-
-    const title = lTitle.trim();
-    const location = lLocation.trim();
-    const description = lDesc.trim();
-    const contact = lContact.trim();
-
-    if (lType !== "lost" && lType !== "found") {
-      alert("Type invalide.");
-      return;
-    }
-    if (!title || title.length > 100) {
-      alert("Objet obligatoire (max 100 caractères).");
-      return;
-    }
-    if (!location || location.length > 120) {
-      alert("Lieu obligatoire (max 120 caractères).");
-      return;
-    }
-    if (description.length > 500) {
-      alert("Description trop longue (max 500 caractères).");
-      return;
-    }
-    if (!contact || contact.length > 120) {
-      alert("Contact obligatoire (max 120 caractères).");
-      return;
-    }
-
+  // Publier un objet perdu / trouvé
+  const handleAddLostItem = async (e: React.FormEvent) => {
+    e.preventDefault();
     setPostingLost(true);
     try {
-      const payload: LostFoundInsert = {
+      const payload: Record<string, any> = {
         type: lType,
-        title,
-        location,
-        description,
-        contact_info: contact,
+        title: lTitle.trim(),
+        location: lLocation.trim(),
+        description: lDesc.trim(),
+        contact_info: lContact.trim(),
         status: "open",
-        author_id: currentUser.id,
       };
+      if (user?.id) payload.author_id = user.id;
 
       const { error } = await supabase.from("lost_and_found").insert(payload);
       if (error) throw error;
-
       setLTitle("");
       setLLocation("");
       setLDesc("");
       setLContact("");
-      await fetchCampusData(false);
-    } catch (error) {
-      alert(`Erreur publication objet : ${getErrorMessage(error)}`);
+      await fetchCampusData();
+    } catch (err: any) {
+      alert("Erreur publication objet : " + err.message);
     } finally {
       setPostingLost(false);
     }
   };
 
+  // Supprimer un objet perdu / trouvé
   const handleDeleteLostItem = async (id: string | number) => {
-    const currentUser = await requireStudent();
-    if (!currentUser) return;
-
-    const item = lostItems.find((e) => String(e.id) === String(id));
-    if (!item || item.author_id !== currentUser.id) {
-      alert("Tu peux supprimer uniquement ton propre signalement.");
-      return;
-    }
+    if (!requireAuth()) return;
     if (!window.confirm("Voulez-vous vraiment supprimer ce signalement ?")) return;
 
     setDeletingLostId(id);
     try {
-      const { data, error } = await supabase
-        .from("lost_and_found")
-        .delete()
-        .eq("id", id)
-        .eq("author_id", currentUser.id)
-        .select("id")
-        .maybeSingle();
-
+      const { error } = await supabase.from("lost_and_found").delete().eq("id", id);
       if (error) throw error;
-      if (!data) throw new Error("Aucun signalement supprimé (RLS).");
-
-      setLostItems((prev) => prev.filter((e) => String(e.id) !== String(id)));
-    } catch (error) {
-      alert(`Erreur suppression : ${getErrorMessage(error)}`);
+      await fetchCampusData();
+    } catch (err: any) {
+      alert("Erreur suppression : " + err.message);
     } finally {
       setDeletingLostId(null);
     }
   };
 
+  // Marquer un objet comme résolu / retrouvé
   const handleResolveItem = async (id: string | number) => {
-    const currentUser = await requireStudent();
-    if (!currentUser) return;
-
-    const item = lostItems.find((e) => String(e.id) === String(id));
-    if (!item || item.author_id !== currentUser.id) {
-      alert("Seul l'auteur peut marquer ce signalement comme retrouvé.");
-      return;
-    }
-    if (item.status !== "open") {
-      alert("Ce signalement n'est plus en attente.");
-      return;
-    }
-
     setResolvingId(id);
     try {
-      const { data, error } = await supabase
+      const { error } = await supabase
         .from("lost_and_found")
         .update({ status: "resolved" })
-        .eq("id", id)
-        .eq("author_id", currentUser.id)
-        .eq("status", "open")
-        .select("id")
-        .maybeSingle();
-
+        .eq("id", id);
       if (error) throw error;
-      if (!data) throw new Error("Mise à jour refusée (RLS).");
-
-      setLostItems((prev) =>
-        prev.map((e) => (String(e.id) === String(id) ? { ...e, status: "resolved" } : e))
-      );
-    } catch (error) {
-      alert(`Erreur mise à jour : ${getErrorMessage(error)}`);
+      await fetchCampusData();
+    } catch (err: any) {
+      alert("Erreur mise à jour : " + err.message);
     } finally {
       setResolvingId(null);
     }
   };
 
-  if (loadingPage || accessState === "loading") {
-    return (
-      <main className="flex min-h-screen flex-col items-center justify-center gap-3 bg-slate-50">
-        <Loader2 className="h-9 w-9 animate-spin text-emerald-600" />
-        <p className="text-sm text-slate-500">Vérification de ton compte étudiant...</p>
-      </main>
-    );
-  }
-
-  if (accessState !== "allowed" || !isStudent) {
-    const accessMessage =
-      accessState === "error"
-        ? pageError || "Impossible de vérifier ton compte pour le moment."
-        : pageError ||
-          "Cette page est réservée aux étudiants utilisant une adresse @etu.uae.ac.ma confirmée.";
-
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
-        <section className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-7 text-center shadow-sm">
-          <Home className="mx-auto h-12 w-12 text-emerald-600" />
-          <h1 className="mt-4 text-xl font-bold text-slate-900">
-            Espace réservé aux étudiants
-          </h1>
-          <p className="mt-3 text-sm leading-6 text-slate-600">{accessMessage}</p>
-          <div className="mt-6 flex flex-wrap justify-center gap-3">
-            <Link
-              href="/login"
-              className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-700"
-            >
-              <LogIn className="h-4 w-4" />
-              Se connecter
-            </Link>
-            {accessState === "error" && (
-              <button
-                type="button"
-                onClick={() => void fetchCampusData(true)}
-                className="rounded-xl border border-slate-300 px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                Réessayer
-              </button>
-            )}
-          </div>
-        </section>
-      </main>
-    );
-  }
-
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 py-4 sm:px-6">
-        <div className="flex min-w-0 items-center gap-3">
+      {/* Header */}
+      <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
+        <div className="flex items-center gap-3">
           <Link
             href="/"
-            className="flex shrink-0 items-center gap-2.5 rounded-lg p-1.5 text-slate-600 hover:bg-slate-100"
+            className="flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-slate-100 text-slate-600"
             title="Retour à l'accueil"
-            aria-label="Retour à l'accueil"
           >
-            <ArrowLeft className="h-5 w-5" />
+            <ArrowLeft className="w-5 h-5" />
             <img
               src="/logo-ensa-tanger.png"
               alt="Logo ENSA Tanger"
-              className="h-9 w-auto shrink-0 object-contain"
+              className="h-9 w-auto object-contain shrink-0"
             />
           </Link>
-          <div className="min-w-0">
-            <h1 className="truncate text-lg font-bold text-emerald-700">
-              Vie de Campus &amp; Logistique
+          <div>
+            <h1 className="text-lg font-bold text-emerald-700">
+              2. Vie de Campus &amp; Logistique
             </h1>
-            <p className="hidden text-xs text-slate-500 sm:block">
-              Carte interactive, logements étudiants et objets perdus/trouvés
+            <p className="text-xs text-slate-500">
+              Carte interactive ENSA Tanger, logements étudiants et objets perdus/trouvés
             </p>
           </div>
         </div>
-        <span className="hidden max-w-56 truncate text-xs text-slate-500 sm:block">
-          {user?.email}
+        <span className="text-xs text-slate-500 hidden sm:inline">
+          {user ? `Connecté : ${user.email}` : "Mode invité (publication ouverte)"}
         </span>
       </header>
 
-      <main className="mx-auto max-w-7xl space-y-8 p-4 sm:p-6">
-        {pageError && (
-          <div
-            role="alert"
-            className="flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"
-          >
-            <span>{pageError}</span>
-            <button
-              type="button"
-              aria-label="Fermer le message"
-              onClick={() => setPageError("")}
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        )}
-
-        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="flex items-center gap-2 font-bold text-slate-800">
-              <MapPin className="h-5 w-5 text-emerald-600" />
-              Carte Interactive — ENSA Tanger &amp; alentours
+      <main className="max-w-7xl mx-auto p-6 space-y-8">
+        {/* Section 1 : Carte Interactive */}
+        <section className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <h2 className="font-bold text-slate-800 flex items-center gap-2">
+              <MapPin className="w-5 h-5 text-emerald-600" />
+              Carte Interactive — ENSA Tanger &amp; Alentours (Boukhalef)
             </h2>
             <span className="text-xs text-slate-500">
-              Bus, logements et localisation des annonces
+              Bus sur la carte, logements (LOG) synchronisés et localisation exacte
             </span>
           </div>
           <CampusMap
@@ -759,129 +337,110 @@ export default function CampusPage() {
             draftCoords={hCoords}
             pickingHousingCoords={pickingHousingCoords}
             onPickHousingCoords={(coords) => {
-              const validatedCoords = parseTangerCoords(coords);
-              if (!validatedCoords) {
-                alert("Coordonnées invalides ou hors de Tanger.");
-                return;
-              }
-              setHousingCoordinates(validatedCoords);
+              setHCoords(coords);
               setPickingHousingCoords(false);
             }}
           />
         </section>
 
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+        {/* Section 2 & 3 : Logements + Objets Perdus/Trouvés */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+          {/* Colonne Logements */}
           <div className="space-y-6">
-            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
-              <h2 className="mb-4 flex items-center gap-2 font-bold text-slate-800">
-                <Home className="h-5 w-5 text-emerald-600" />
-                Logements &amp; colocations près de l&apos;ENSA ({housings.length})
+            <section className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+              <h2 className="font-bold text-slate-800 flex items-center gap-2 mb-4">
+                <Home className="w-5 h-5 text-emerald-600" />
+                Logements &amp; Colocations près de l&apos;ENSA ({housings.length})
               </h2>
+
               {housings.length === 0 ? (
-                <p className="py-4 text-center text-sm text-slate-500">
-                  Aucune annonce de logement pour le moment.
+                <p className="text-sm text-slate-500 py-4 text-center">
+                  Aucune annonce de logement pour le moment. Publiez une offre ci-dessous !
                 </p>
               ) : (
-                <div className="max-h-80 space-y-3 overflow-y-auto pr-1">
-                  {housings.map((housing) => {
-                    const housingId = String(housing.id);
-                    const isSelected = selectedHousingId === housingId;
-                    const isOwner = housing.author_id === user?.id;
-                    const title = cleanText(housing.title, 100) || "Offre de logement";
-                    const location = cleanText(housing.location, 120) || "Quartier non renseigné";
-                    const description = cleanText(housing.description, 1000);
-                    const contact = cleanText(housing.contact_info, 120);
-                    const coords = parseTangerCoords(housing.coords);
-
+                <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
+                  {housings.map((h) => {
+                    const isSelected = selectedHousingId === String(h.id);
                     return (
-                      <article
-                        key={housing.id}
-                        className={`rounded-xl border p-4 transition ${
+                      <div
+                        key={h.id}
+                        className={`p-4 rounded-xl border transition ${
                           isSelected
                             ? "border-emerald-500 bg-emerald-50/40"
                             : "border-slate-200 hover:border-emerald-300"
                         }`}
                       >
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <h3 className="min-w-0 flex-1 font-semibold text-slate-900">
-                            {title}
-                          </h3>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-800">
-                              {formatRent(housing.price_dh)} / mois
+                        <div className="flex items-start justify-between gap-2">
+                          <h3 className="font-semibold text-slate-900">{h.title}</h3>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
+                              {h.price_dh} DH / mois
                             </span>
                             <button
                               type="button"
-                              onClick={() => setSelectedHousingId(housingId)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-50"
+                              onClick={() => setSelectedHousingId(String(h.id))}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50 text-xs font-medium"
                               title="Voir sur la carte"
                             >
-                              <Navigation className="h-3.5 w-3.5" />
+                              <Navigation className="w-3.5 h-3.5" />
                               GPS
                             </button>
-                            {isOwner && (
+                            {user && h.author_id === user.id && (
                               <button
                                 type="button"
-                                disabled={String(deletingHousingId) === housingId}
-                                onClick={() => void handleDeleteHousing(housing.id)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                                disabled={deletingHousingId === h.id}
+                                onClick={() => handleDeleteHousing(h.id)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-medium disabled:opacity-50"
+                                title="Supprimer l'annonce"
                               >
-                                {String(deletingHousingId) === housingId ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                )}
-                                Supprimer
+                                <Trash2 className="w-3.5 h-3.5" />
+                                {deletingHousingId === h.id ? "..." : "Supprimer"}
                               </button>
                             )}
                           </div>
                         </div>
-                        <p className="mt-2 text-xs font-medium text-emerald-700">
-                          📍 {location}
+                        <p className="text-xs text-emerald-700 font-medium mt-1">
+                          📍 {h.location}
                         </p>
-                        {coords && (
-                          <p className="mt-0.5 text-[11px] text-slate-500">
-                            GPS : {coords[0].toFixed(5)}, {coords[1].toFixed(5)}
+                        {Array.isArray(h.coords) && h.coords.length === 2 && (
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            GPS exact : {Number(h.coords[0]).toFixed(5)},{" "}
+                            {Number(h.coords[1]).toFixed(5)}
                           </p>
                         )}
-                        {description && (
-                          <p className="mt-1 break-words text-xs text-slate-600">
-                            {description}
-                          </p>
+                        {h.description && (
+                          <p className="text-xs text-slate-600 mt-1">{h.description}</p>
                         )}
-                        <p className="mt-2 flex items-start gap-1 text-xs font-medium text-slate-800">
-                          <Phone className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-500" />
-                          <span>Contact : {contact || "Non renseigné"}</span>
+                        <p className="text-xs text-slate-800 font-medium mt-2 flex items-center gap-1">
+                          <Phone className="w-3.5 h-3.5 text-slate-500" /> Contact :{" "}
+                          {h.contact_info}
                         </p>
-                      </article>
+                      </div>
                     );
                   })}
                 </div>
               )}
             </section>
 
-            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
-              <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-800">
-                <PlusCircle className="h-4 w-4 text-emerald-600" />
+            {/* Formulaire Ajout Logement */}
+            <section className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+              <h3 className="font-bold text-slate-800 flex items-center gap-2 mb-3 text-sm">
+                <PlusCircle className="w-4 h-4 text-emerald-600" />
                 Publier une offre de logement / colocation
               </h3>
               <form onSubmit={handleAddHousing} className="space-y-3">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <input
                     type="text"
                     required
-                    maxLength={100}
-                    placeholder="Ex. : Chambre en coloc"
+                    placeholder="Ex: Chambre en coloc 3 personnes"
                     value={hTitle}
                     onChange={(e) => setHTitle(e.target.value)}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:col-span-2"
+                    className="sm:col-span-2 rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                   <input
                     type="number"
                     required
-                    min={1}
-                    max={100000}
-                    step={1}
                     placeholder="Loyer (DH)"
                     value={hPrice}
                     onChange={(e) => setHPrice(e.target.value)}
@@ -891,16 +450,14 @@ export default function CampusPage() {
                 <input
                   type="text"
                   required
-                  maxLength={120}
-                  placeholder="Quartier / résidence (ex. : Boukhalef)"
+                  placeholder="Quartier / Résidence (ex: Résidence Al Irfane, Boukhalef)"
                   value={hLocation}
                   onChange={(e) => setHLocation(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
                 <textarea
                   rows={2}
-                  maxLength={1000}
-                  placeholder="Détails : meublé, Wi-Fi, distance de l'école..."
+                  placeholder="Détails (meublé, Wi-Fi, distance de l'école...)"
                   value={hDesc}
                   onChange={(e) => setHDesc(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -908,47 +465,45 @@ export default function CampusPage() {
                 <input
                   type="text"
                   required
-                  maxLength={120}
-                  placeholder="Téléphone / WhatsApp / email de contact"
+                  placeholder="Téléphone / WhatsApp / Email de contact"
                   value={hContact}
                   onChange={(e) => setHContact(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
 
-                <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+                {/* Localisation exacte du logement */}
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2 text-xs">
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setPickingHousingCoords((c) => !c)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium ${
+                      onClick={() => setPickingHousingCoords((v) => !v)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-medium ${
                         pickingHousingCoords
                           ? "border-amber-400 bg-amber-50 text-amber-900"
                           : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
                       }`}
                     >
-                      <MapPin className="h-3.5 w-3.5" />
-                      {pickingHousingCoords ? "Clique sur la carte..." : "Choisir sur la carte"}
+                      <MapPin className="w-3.5 h-3.5" />
+                      {pickingHousingCoords
+                        ? "Cliquez sur la carte..."
+                        : "Choisir sur la carte"}
                     </button>
                     <button
                       type="button"
                       disabled={locatingHousing}
                       onClick={handleUseCurrentGpsForHousing}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 font-medium disabled:opacity-50"
                     >
-                      {locatingHousing ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Crosshair className="h-3.5 w-3.5" />
-                      )}
+                      <Crosshair className="w-3.5 h-3.5" />
                       {locatingHousing ? "GPS..." : "Ma position GPS"}
                     </button>
                     {hCoords && (
                       <button
                         type="button"
-                        onClick={() => setHousingCoordinates(null)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1.5 font-medium text-rose-700"
+                        onClick={() => setHCoords(null)}
+                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 font-medium"
                       >
-                        <X className="h-3.5 w-3.5" />
+                        <X className="w-3.5 h-3.5" />
                         Effacer GPS
                       </button>
                     )}
@@ -957,7 +512,7 @@ export default function CampusPage() {
                     <input
                       type="number"
                       step="any"
-                      placeholder="Latitude"
+                      placeholder="Latitude (ex: 35.7369)"
                       value={hLatInput}
                       onChange={(e) => applyManualCoords(e.target.value, hLonInput)}
                       className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
@@ -965,7 +520,7 @@ export default function CampusPage() {
                     <input
                       type="number"
                       step="any"
-                      placeholder="Longitude"
+                      placeholder="Longitude (ex: -5.8946)"
                       value={hLonInput}
                       onChange={(e) => applyManualCoords(hLatInput, e.target.value)}
                       className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
@@ -973,130 +528,112 @@ export default function CampusPage() {
                   </div>
                   <p className="text-slate-600">
                     {hCoords
-                      ? `Position sélectionnée : ${hCoords[0]}, ${hCoords[1]}`
-                      : "Optionnel : carte, GPS ou coordonnées manuelles."}
+                      ? `Position exacte sélectionnée : ${hCoords[0]}, ${hCoords[1]}`
+                      : "Optionnel : indiquez la position exacte via la carte, votre GPS ou latitude/longitude."}
                   </p>
                 </div>
 
                 <button
                   type="submit"
                   disabled={postingHousing}
-                  className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-50"
                 >
-                  {postingHousing && <Loader2 className="h-4 w-4 animate-spin" />}
                   {postingHousing ? "Publication..." : "Publier le logement"}
                 </button>
               </form>
             </section>
           </div>
 
+          {/* Colonne Objets Perdus / Trouvés */}
           <div className="space-y-6">
-            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
-              <h2 className="mb-4 flex items-center gap-2 font-bold text-slate-800">
-                <Search className="h-5 w-5 text-amber-600" />
-                Objets perdus &amp; trouvés ({lostItems.length})
+            <section className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+              <h2 className="font-bold text-slate-800 flex items-center gap-2 mb-4">
+                <Search className="w-5 h-5 text-amber-600" />
+                Objets Perdus &amp; Trouvés ({lostItems.length})
               </h2>
+
               {lostItems.length === 0 ? (
-                <p className="py-4 text-center text-sm text-slate-500">
+                <p className="text-sm text-slate-500 py-4 text-center">
                   Aucun objet signalé pour le moment.
                 </p>
               ) : (
-                <div className="max-h-80 space-y-3 overflow-y-auto pr-1">
-                  {lostItems.map((item) => {
-                    const isOwner = item.author_id === user?.id;
-                    const isResolved = item.status === "resolved";
-                    const itemType =
-                      item.type === "lost"
-                        ? "PERDU"
-                        : item.type === "found"
-                          ? "TROUVÉ"
-                          : "SIGNALÉ";
-
-                    return (
-                      <article
-                        key={item.id}
-                        className={`rounded-xl border p-4 ${
-                          isResolved ? "border-slate-200 bg-slate-50" : "border-slate-200"
-                        }`}
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <span
-                              className={`mr-2 inline-block rounded px-2 py-0.5 text-xs font-semibold ${
-                                item.type === "lost"
-                                  ? "bg-red-100 text-red-700"
-                                  : "bg-blue-100 text-blue-700"
-                              }`}
-                            >
-                              {itemType}
-                            </span>
-                            <span className="break-words text-sm font-semibold text-slate-900">
-                              {cleanText(item.title, 100) || "Objet sans titre"}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            {isResolved ? (
-                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600">
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                Résolu
-                              </span>
-                            ) : (
-                              isOwner && (
-                                <button
-                                  type="button"
-                                  disabled={String(resolvingId) === String(item.id)}
-                                  onClick={() => void handleResolveItem(item.id)}
-                                  className="text-xs text-slate-500 underline hover:text-emerald-600 disabled:opacity-50"
-                                >
-                                  {String(resolvingId) === String(item.id)
-                                    ? "Mise à jour..."
-                                    : "Marquer retrouvé"}
-                                </button>
-                              )
-                            )}
-                            {isOwner && (
-                              <button
-                                type="button"
-                                disabled={String(deletingLostId) === String(item.id)}
-                                onClick={() => void handleDeleteLostItem(item.id)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
-                              >
-                                {String(deletingLostId) === String(item.id) ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                )}
-                                Supprimer
-                              </button>
-                            )}
-                          </div>
+                <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
+                  {lostItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className={`p-4 rounded-xl border ${
+                        item.status === "resolved"
+                          ? "border-slate-200 bg-slate-50 opacity-70"
+                          : "border-slate-200"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <span
+                            className={`inline-block px-2 py-0.5 text-xs font-semibold rounded mr-2 ${
+                              item.type === "lost"
+                                ? "bg-red-100 text-red-700"
+                                : "bg-blue-100 text-blue-700"
+                            }`}
+                          >
+                            {item.type === "lost" ? "PERDU" : "TROUVÉ"}
+                          </span>
+                          <span className="font-semibold text-slate-900 text-sm">
+                            {item.title}
+                          </span>
                         </div>
-                        <p className="mt-2 break-words text-xs text-slate-600">
-                          Lieu : {cleanText(item.location, 120) || "Non renseigné"}
-                          {cleanText(item.description, 500)
-                            ? ` — ${cleanText(item.description, 500)}`
-                            : ""}
-                        </p>
-                        <p className="mt-1.5 break-words text-xs font-medium text-slate-800">
-                          Contact : {cleanText(item.contact_info, 120) || "Non renseigné"}
-                        </p>
-                      </article>
-                    );
-                  })}
+                        <div className="flex items-center gap-2 shrink-0">
+                          {item.status === "resolved" ? (
+                            <span className="text-xs text-emerald-600 font-semibold flex items-center gap-1">
+                              <CheckCircle2 className="w-3.5 h-3.5" /> Restitué
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={resolvingId === item.id}
+                              onClick={() => handleResolveItem(item.id)}
+                              className="text-xs text-slate-500 hover:text-emerald-600 underline disabled:opacity-50"
+                            >
+                              {resolvingId === item.id ? "..." : "Marquer retrouvé"}
+                            </button>
+                          )}
+                          {user && item.author_id === user.id && (
+                            <button
+                              type="button"
+                              disabled={deletingLostId === item.id}
+                              onClick={() => handleDeleteLostItem(item.id)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-medium disabled:opacity-50"
+                              title="Supprimer le signalement"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              {deletingLostId === item.id ? "..." : "Supprimer"}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <p className="text-xs text-slate-600 mt-1">
+                        Lieu : {item.location} {item.description ? `— ${item.description}` : ""}
+                      </p>
+                      <p className="text-xs text-slate-800 font-medium mt-1.5">
+                        Contact : {item.contact_info}
+                      </p>
+                    </div>
+                  ))}
                 </div>
               )}
             </section>
 
-            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
-              <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-800">
-                <PlusCircle className="h-4 w-4 text-amber-600" />
-                Signaler un objet perdu ou trouvé
+            {/* Formulaire Signalement Objet */}
+            <section className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+              <h3 className="font-bold text-slate-800 flex items-center gap-2 mb-3 text-sm">
+                <PlusCircle className="w-4 h-4 text-amber-600" />
+                Signaler un objet perdu ou trouvé sur le campus
               </h3>
               <form onSubmit={handleAddLostItem} className="space-y-3">
                 <div className="grid grid-cols-3 gap-3">
                   <select
                     value={lType}
-                    onChange={(e) => setLType(e.target.value as "lost" | "found")}
+                    onChange={(e) => setLType(e.target.value)}
                     className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   >
                     <option value="lost">J&apos;ai perdu</option>
@@ -1105,8 +642,7 @@ export default function CampusPage() {
                   <input
                     type="text"
                     required
-                    maxLength={100}
-                    placeholder="Objet (ex. : calculatrice)"
+                    placeholder="Objet (ex: Calculatrice Casio, Clé USB...)"
                     value={lTitle}
                     onChange={(e) => setLTitle(e.target.value)}
                     className="col-span-2 rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -1115,15 +651,13 @@ export default function CampusPage() {
                 <input
                   type="text"
                   required
-                  maxLength={120}
-                  placeholder="Lieu (ex. : amphi A, salle TP2)"
+                  placeholder="Lieu (ex: Amphi A, Salle TP2, Buvette)"
                   value={lLocation}
                   onChange={(e) => setLLocation(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
                 <input
                   type="text"
-                  maxLength={500}
                   placeholder="Description rapide (couleur, signe distinctif...)"
                   value={lDesc}
                   onChange={(e) => setLDesc(e.target.value)}
@@ -1132,8 +666,7 @@ export default function CampusPage() {
                 <input
                   type="text"
                   required
-                  maxLength={120}
-                  placeholder="Ton contact : téléphone, Instagram ou email"
+                  placeholder="Votre contact (Téléphone / Instagram / Email)"
                   value={lContact}
                   onChange={(e) => setLContact(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -1141,9 +674,8 @@ export default function CampusPage() {
                 <button
                   type="submit"
                   disabled={postingLost}
-                  className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="px-4 py-2 rounded-lg bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700 disabled:opacity-50"
                 >
-                  {postingLost && <Loader2 className="h-4 w-4 animate-spin" />}
                   {postingLost ? "Envoi..." : "Publier le signalement"}
                 </button>
               </form>
