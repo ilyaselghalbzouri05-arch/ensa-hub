@@ -1,839 +1,1663 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+
 import Link from "next/link";
-import ReactMarkdown from "react-markdown";
+
+import { useRouter } from "next/navigation";
+
+import type { User } from "@supabase/supabase-js";
+
 import { supabase } from "@/lib/supabase";
+
+import AcademicAI, {
+  type AcademicDocument,
+} from "@/components/AcademicAI";
+
 import {
   ArrowLeft,
   Upload,
   FileText,
-  Bot,
-  Send,
   BellPlus,
   Sparkles,
   ExternalLink,
   Trash2,
+  Search,
+  Plus,
+  X,
+  BookOpen,
+  Bell,
+  Brain,
+  Loader2,
+  CheckCircle2,
 } from "lucide-react";
 
-type ChatMessage = { role: "user" | "ai"; text: string };
+// =====================================================
+// CONFIGURATION
+// =====================================================
 
-const ENGINEERING_LEVELS = ["CI1", "CI2", "CI3"] as const;
+const BUCKET = "academic-files";
+
+const MAX_FILE_SIZE = 4 * 1024 * 1024;
+
+const FILE_TYPES: Record<string, string> = {
+  "application/pdf": "pdf",
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+};
+
+const LEVELS = ["1AP", "2AP", "CI1", "CI2", "CI3"];
 
 const FILIERES_ENSA_TANGER = [
-  { value: "GINF", label: "GINF — Génie Informatique" },
-  { value: "GSR", label: "GSR — Génie Systèmes et Réseaux" },
-  { value: "GSEA", label: "GSEA — Génie des Systèmes Électroniques et Automatique" },
-  { value: "GIND", label: "GIND — Génie Industriel" },
-  { value: "G2EI", label: "G2EI — Génie Énergétique et Environnement Industriel" },
-  { value: "CSI", label: "CSI — Cybersecurity and Cyberintelligence" },
-] as const;
+  {
+    value: "GINF",
+    label: "GINF — Génie Informatique",
+  },
+  {
+    value: "GSR",
+    label: "GSR — Génie Systèmes et Réseaux",
+  },
+  {
+    value: "GSEA",
+    label:
+      "GSEA — Génie des Systèmes Électroniques et Automatique",
+  },
+  {
+    value: "GIND",
+    label: "GIND — Génie Industriel",
+  },
+  {
+    value: "G2EI",
+    label:
+      "G2EI — Génie Énergétique et Environnement Industriel",
+  },
+  {
+    value: "CSI",
+    label: "CSI — Cybersecurity and Cyberintelligence",
+  },
+];
 
-function isEngineeringLevel(lvl: string): boolean {
-  return (ENGINEERING_LEVELS as readonly string[]).includes(lvl);
+type Announcement = {
+  id: string | number;
+  title: string;
+  message: string;
+  target_level: string;
+  target_filiere: string | null;
+  author_id: string;
+};
+
+type Profile = {
+  full_name?: string | null;
+};
+
+const inputStyle =
+  "w-full min-w-0 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100";
+
+function isEngineeringLevel(level: string) {
+  return ["CI1", "CI2", "CI3"].includes(level);
 }
 
-function extractStoragePathFromPublicUrl(
-  publicUrl: string,
-  bucketName: string
+function errorMessage(error: unknown) {
+  if (
+    error &&
+    typeof error === "object" &&
+    "message" in error &&
+    typeof error.message === "string"
+  ) {
+    return error.message;
+  }
+
+  return "Une erreur est survenue.";
+}
+
+// =====================================================
+// CHEMIN STORAGE
+// =====================================================
+
+function extractStoragePath(
+  fileUrl: string
 ): string | null {
   try {
-    const url = new URL(publicUrl);
-    const marker = `/storage/v1/object/public/${bucketName}/`;
-    const idx = url.pathname.indexOf(marker);
-    if (idx === -1) return null;
-    return decodeURIComponent(url.pathname.slice(idx + marker.length));
+    const parsed = new URL(fileUrl);
+
+    const { data } = supabase.storage
+      .from(BUCKET)
+      .getPublicUrl("reference");
+
+    const expectedOrigin = new URL(
+      data.publicUrl
+    ).origin;
+
+    if (parsed.origin !== expectedOrigin) {
+      return null;
+    }
+
+    const markers = [
+      `/storage/v1/object/public/${BUCKET}/`,
+      `/storage/v1/object/authenticated/${BUCKET}/`,
+      `/storage/v1/object/sign/${BUCKET}/`,
+    ];
+
+    const marker = markers.find((value) =>
+      parsed.pathname.startsWith(value)
+    );
+
+    if (!marker) return null;
+
+    const encodedPath = parsed.pathname.slice(
+      marker.length
+    );
+
+    const segments = encodedPath
+      .split("/")
+      .map((segment) => decodeURIComponent(segment));
+
+    if (
+      segments.some(
+        (segment) =>
+          !segment ||
+          segment === "." ||
+          segment === ".." ||
+          /[\/\\\u0000-\u001F]/.test(segment)
+      )
+    ) {
+      return null;
+    }
+
+    return segments.join("/");
   } catch {
     return null;
   }
 }
 
+// =====================================================
+// PAGE PRINCIPALE
+// =====================================================
+
 export default function AcademiquePage() {
-  const [user, setUser] = useState<any>(null);
-  const [profile, setProfile] = useState<any>(null);
+  const router = useRouter();
 
-  // États pour les documents (TDs / Examens)
-  const [resources, setResources] = useState<any[]>([]);
-  const [filterLevel, setFilterLevel] = useState("all");
-  const [filterFiliere, setFilterFiliere] = useState("all");
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [user, setUser] = useState<User | null>(null);
+
+  const [profile, setProfile] =
+    useState<Profile | null>(null);
+
+  const [loading, setLoading] = useState(true);
+
+  const [resources, setResources] = useState<
+    AcademicDocument[]
+  >([]);
+
+  const [announcements, setAnnouncements] = useState<
+    Announcement[]
+  >([]);
+
+  const [selectedDoc, setSelectedDoc] =
+    useState<AcademicDocument | null>(null);
+
+  const [notice, setNotice] = useState("");
+
+  const [error, setError] = useState("");
+
+  // Filtres
+
+  const [search, setSearch] = useState("");
+
+  const [filterLevel, setFilterLevel] =
+    useState("all");
+
+  const [filterFiliere, setFilterFiliere] =
+    useState("all");
+
+  const [filterType, setFilterType] =
+    useState("all");
+
+  // Documents
+
+  const [showUpload, setShowUpload] =
+    useState(false);
+
   const [title, setTitle] = useState("");
+
   const [moduleName, setModuleName] = useState("");
+
   const [level, setLevel] = useState("1AP");
+
   const [filiere, setFiliere] = useState("");
+
   const [docType, setDocType] = useState("TD");
-  const [summaryText, setSummaryText] = useState("");
-  const [file, setFile] = useState<File | null>(null);
+
+  const [summaryText, setSummaryText] =
+    useState("");
+
+  const [file, setFile] = useState<File | null>(
+    null
+  );
+
   const [uploading, setUploading] = useState(false);
-  const [deletingDocId, setDeletingDocId] = useState<string | number | null>(null);
 
-  // États pour les alertes emploi du temps
-  const [announcements, setAnnouncements] = useState<any[]>([]);
+  const [deletingDocId, setDeletingDocId] =
+    useState<string | number | null>(null);
+
+  const [openingDocId, setOpeningDocId] =
+    useState<string | number | null>(null);
+
+  // Alertes
+
+  const [showAlertForm, setShowAlertForm] =
+    useState(false);
+
   const [alertTitle, setAlertTitle] = useState("");
-  const [alertMessage, setAlertMessage] = useState("");
-  const [alertLevel, setAlertLevel] = useState("1AP");
-  const [alertFiliere, setAlertFiliere] = useState("");
-  const [postingAlert, setPostingAlert] = useState(false);
-  const [deletingAnnouncementId, setDeletingAnnouncementId] = useState<string | number | null>(null);
 
-  // États pour le Chatbot IA
-  const [selectedDoc, setSelectedDoc] = useState<any>(null);
-  const [chatInput, setChatInput] = useState("");
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      role: "ai",
-      text: "Bonjour ! Sélectionne un TD/Examen dans la liste ou colle un exercice, et demande-moi une explication détaillée ou de générer un exercice similaire pour t'entraîner.",
-    },
-  ]);
-  const [aiLoading, setAiLoading] = useState(false);
+  const [alertMessage, setAlertMessage] =
+    useState("");
 
-  const fetchData = async () => {
-    const { data: authData } = await supabase.auth.getUser();
-    if (authData.user) {
-      setUser(authData.user);
-      const { data: prof } = await supabase
-        .from("profiles")
-        .select("*")
-        .eq("id", authData.user.id)
-        .maybeSingle();
-      setProfile(prof);
-    } else {
-      setUser(null);
-      setProfile(null);
+  const [alertLevel, setAlertLevel] =
+    useState("1AP");
+
+  const [alertFiliere, setAlertFiliere] =
+    useState("");
+
+  const [postingAlert, setPostingAlert] =
+    useState(false);
+
+  const [
+    deletingAnnouncementId,
+    setDeletingAnnouncementId,
+  ] = useState<string | number | null>(null);
+
+  // =====================================================
+  // CHARGEMENT DES DONNEES
+  // =====================================================
+
+  const fetchData = useCallback(async () => {
+    try {
+      const { data: authData } =
+        await supabase.auth.getUser();
+
+      const currentUser = authData.user;
+
+      if (!currentUser) {
+        setUser(null);
+
+        setResources([]);
+
+        setAnnouncements([]);
+
+        router.replace("/login");
+
+        return;
+      }
+
+      const email =
+        currentUser.email?.trim().toLowerCase() || "";
+
+      if (
+        !currentUser.email_confirmed_at ||
+        !email.endsWith("@etu.uae.ac.ma")
+      ) {
+        setUser(null);
+
+        setError(
+          "Une adresse étudiante universitaire vérifiée est nécessaire."
+        );
+
+        return;
+      }
+
+      setUser(currentUser);
+
+      const [profileResult, docsResult, alertsResult] =
+        await Promise.all([
+          supabase
+            .from("profiles")
+            .select("full_name")
+            .eq("id", currentUser.id)
+            .maybeSingle(),
+
+          supabase
+            .from("academic_resources")
+            .select("*")
+            .order("created_at", {
+              ascending: false,
+            }),
+
+          supabase
+            .from("announcements")
+            .select("*")
+            .order("created_at", {
+              ascending: false,
+            }),
+        ]);
+
+      setProfile(profileResult.data || null);
+
+      if (docsResult.error) {
+        setError(
+          "Impossible de charger les documents."
+        );
+      } else {
+        setResources(docsResult.data || []);
+      }
+
+      if (alertsResult.error) {
+        setError(
+          "Impossible de charger les alertes."
+        );
+      } else {
+        setAnnouncements(alertsResult.data || []);
+      }
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setLoading(false);
     }
-
-    const { data: docs, error: docsError } = await supabase
-      .from("academic_resources")
-      .select("*")
-      .order("created_at", { ascending: false });
-
-    if (docsError) {
-      console.error("Erreur chargement academic_resources:", docsError);
-    }
-    setResources(docs || []);
-
-    const { data: alerts, error: alertsError } = await supabase
-      .from("announcements")
-      .select("*")
-      .order("created_at", { ascending: false });
-
-    if (alertsError) {
-      console.error("Erreur chargement announcements:", alertsError);
-    }
-    setAnnouncements(alerts || []);
-  };
+  }, [router]);
 
   useEffect(() => {
-    fetchData();
-  }, []);
+    void fetchData();
 
-  const requireAuth = () => {
-    if (!user) {
-      alert("Veuillez vous connecter pour effectuer cette action.");
-      return false;
-    }
-    return true;
-  };
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_OUT") {
+        setUser(null);
 
-  // Upload d'un fichier vers Supabase Storage + insertion en base
-  const handleUpload = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!requireAuth()) return;
+        setResources([]);
 
-    const cleanTitle = title.trim();
-    const cleanModule = moduleName.trim();
-    if (!cleanTitle || !cleanModule) {
-      alert("Veuillez renseigner le titre et le module.");
+        setAnnouncements([]);
+
+        setSelectedDoc(null);
+
+        router.replace("/login");
+      }
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, [fetchData, router]);
+
+  // =====================================================
+  // PUBLICATION DOCUMENT
+  // =====================================================
+
+  async function handleUpload(
+    event: FormEvent<HTMLFormElement>
+  ) {
+    event.preventDefault();
+
+    if (!user || uploading) return;
+
+    setError("");
+
+    setNotice("");
+
+    if (!title.trim() || !moduleName.trim()) {
+      setError("Renseigne le titre et le module.");
+
       return;
     }
 
-    const isEng = isEngineeringLevel(level);
-    if (isEng && !filiere) {
-      alert("Veuillez choisir la filière du cycle ingénieur.");
+    if (isEngineeringLevel(level) && !filiere) {
+      setError("Choisis une filière.");
+
+      return;
+    }
+
+    if (!file && !summaryText.trim()) {
+      setError(
+        "Ajoute un fichier ou un énoncé avant de publier."
+      );
+
+      return;
+    }
+
+    if (file && !FILE_TYPES[file.type]) {
+      setError(
+        "Formats acceptés : PDF, PNG, JPEG et WebP."
+      );
+
+      return;
+    }
+
+    if (file && file.size > MAX_FILE_SIZE) {
+      setError(
+        "Le fichier dépasse 4 Mo. Compresse-le avant l'envoi."
+      );
+
       return;
     }
 
     setUploading(true);
 
+    let uploadedPath: string | null = null;
+
+    let inserted = false;
+
     try {
       let publicUrl = "";
 
       if (file) {
-        const rawExt = file.name.split(".").pop()?.toLowerCase() || "bin";
-        const safeExt = rawExt.replace(/[^a-z0-9]/g, "") || "bin";
-        const fileName = `${user.id}/${Date.now()}-${Math.random()
-          .toString(36)
-          .substring(2)}.${safeExt}`;
+        const extension = FILE_TYPES[file.type];
 
-        const { error: uploadError } = await supabase.storage
-          .from("academic-files")
-          .upload(fileName, file);
+        const fileName =
+          `${user.id}/${crypto.randomUUID()}.${extension}`;
+
+        const { error: uploadError } =
+          await supabase.storage
+            .from(BUCKET)
+            .upload(fileName, file, {
+              contentType: file.type,
+
+              upsert: false,
+            });
 
         if (uploadError) throw uploadError;
 
-        const { data: urlData } = supabase.storage
-          .from("academic-files")
+        uploadedPath = fileName;
+
+        const { data } = supabase.storage
+          .from(BUCKET)
           .getPublicUrl(fileName);
-        publicUrl = urlData?.publicUrl || "";
+
+        publicUrl = data.publicUrl;
       }
 
-      const { error: insertError } = await supabase.from("academic_resources").insert({
-        title: cleanTitle,
-        module: cleanModule,
-        level,
-        filiere: isEng ? filiere : null,
-        type: docType,
-        file_url: publicUrl,
-        content_summary: summaryText.trim(),
-        uploaded_by: user.id,
-      });
+      const { error: insertError } = await supabase
+        .from("academic_resources")
+        .insert({
+          title: title.trim(),
+
+          module: moduleName.trim(),
+
+          level,
+
+          filiere: isEngineeringLevel(level)
+            ? filiere
+            : null,
+
+          type: docType,
+
+          file_url: publicUrl,
+
+          content_summary: summaryText.trim(),
+
+          uploaded_by: user.id,
+        });
 
       if (insertError) throw insertError;
 
+      inserted = true;
+
       setTitle("");
+
       setModuleName("");
-      setFiliere("");
+
       setSummaryText("");
+
+      setFiliere("");
+
       setFile(null);
+
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+
+      setShowUpload(false);
+
+      setNotice(
+        "Ton document a été partagé avec succès."
+      );
+
       await fetchData();
-    } catch (err: any) {
-      alert("Erreur lors du partage : " + (err?.message || "Erreur inconnue"));
+    } catch (err) {
+      if (uploadedPath && !inserted) {
+        await supabase.storage
+          .from(BUCKET)
+          .remove([uploadedPath]);
+      }
+
+      setError(errorMessage(err));
     } finally {
       setUploading(false);
     }
-  };
+  }
 
-  // Supprimer un document partagé (+ fichier Storage si présent)
-  const handleDeleteDoc = async (doc: any) => {
-    if (!requireAuth()) return;
-    if (!window.confirm("Voulez-vous vraiment supprimer ce document ?")) return;
+  // =====================================================
+  // OUVRIR UN DOCUMENT
+  // =====================================================
 
-    setDeletingDocId(doc.id);
+  async function openDocument(doc: AcademicDocument) {
+    if (!user || !doc.file_url) return;
+
+    const path = extractStoragePath(doc.file_url);
+
+    if (!path) {
+      setError("Adresse du document invalide.");
+
+      return;
+    }
+
+    setOpeningDocId(doc.id);
+
+    setError("");
+
     try {
-      if (typeof doc.file_url === "string" && doc.file_url.trim()) {
-        const storagePath = extractStoragePathFromPublicUrl(
-          doc.file_url,
-          "academic-files"
+      const { data, error: storageError } =
+        await supabase.storage
+          .from(BUCKET)
+          .download(path);
+
+      if (storageError || !data) {
+        throw storageError || new Error(
+          "Fichier indisponible."
         );
-        if (storagePath) {
-          const { error: storageError } = await supabase.storage
-            .from("academic-files")
-            .remove([storagePath]);
-          if (storageError) {
-            console.error("Erreur suppression fichier Storage:", storageError);
-          }
-        }
       }
 
-      const { error } = await supabase
-        .from("academic_resources")
-        .delete()
-        .eq("id", doc.id);
-      if (error) throw error;
+      const url = URL.createObjectURL(data);
+
+      const link = document.createElement("a");
+
+      link.href = url;
+
+      link.download =
+        doc.title.replace(/[/\\]/g, "-") +
+        "." +
+        (path.split(".").pop() || "pdf");
+
+      document.body.appendChild(link);
+
+      link.click();
+
+      link.remove();
+
+      window.setTimeout(() => {
+        URL.revokeObjectURL(url);
+      }, 1000);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setOpeningDocId(null);
+    }
+  }
+
+  // =====================================================
+  // SUPPRESSION DOCUMENT
+  // =====================================================
+
+  async function handleDeleteDoc(
+    doc: AcademicDocument
+  ) {
+    if (!user || doc.uploaded_by !== user.id) {
+      return;
+    }
+
+    if (
+      !window.confirm(
+        "Voulez-vous supprimer définitivement ce document ?"
+      )
+    ) {
+      return;
+    }
+
+    setError("");
+
+    setNotice("");
+
+    setDeletingDocId(doc.id);
+
+    try {
+      const { data, error: deleteError } =
+        await supabase
+          .from("academic_resources")
+          .delete()
+          .eq("id", doc.id)
+          .eq("uploaded_by", user.id)
+          .select("id")
+          .maybeSingle();
+
+      if (deleteError) throw deleteError;
+
+      if (!data) {
+        throw new Error(
+          "Document introuvable ou suppression non autorisée."
+        );
+      }
 
       if (selectedDoc?.id === doc.id) {
         setSelectedDoc(null);
       }
+
+      if (doc.file_url) {
+        const path = extractStoragePath(doc.file_url);
+
+        if (path && path.startsWith(`${user.id}/`)) {
+          const { error: storageError } =
+            await supabase.storage
+              .from(BUCKET)
+              .remove([path]);
+
+          if (storageError) {
+            setError(
+              "La publication a été supprimée mais le fichier conservé dans Storage n'a pas pu être effacé."
+            );
+          }
+        }
+      }
+
+      setNotice("Publication supprimée.");
+
       await fetchData();
-    } catch (err: any) {
-      alert("Erreur suppression : " + (err?.message || "Erreur inconnue"));
+    } catch (err) {
+      setError(errorMessage(err));
     } finally {
       setDeletingDocId(null);
     }
-  };
+  }
 
-  // Publication d'une notification d'emploi du temps
-  const handlePostAlert = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!requireAuth()) return;
+  // =====================================================
+  // PUBLICATION DES ALERTES
+  // =====================================================
 
-    const isEng = isEngineeringLevel(alertLevel);
-    if (isEng && !alertFiliere) {
-      alert("Veuillez choisir la filière du cycle ingénieur pour cette alerte.");
+  async function handlePostAlert(
+    event: FormEvent<HTMLFormElement>
+  ) {
+    event.preventDefault();
+
+    if (!user || postingAlert) return;
+
+    setError("");
+
+    setNotice("");
+
+    if (!alertTitle.trim() || !alertMessage.trim()) {
+      setError("Complète le titre et les détails.");
+
+      return;
+    }
+
+    if (
+      isEngineeringLevel(alertLevel) &&
+      !alertFiliere
+    ) {
+      setError("Choisis une filière.");
+
       return;
     }
 
     setPostingAlert(true);
+
     try {
-      const { error } = await supabase.from("announcements").insert({
-        title: alertTitle.trim(),
-        message: alertMessage.trim(),
-        target_level: alertLevel,
-        target_filiere: isEng ? alertFiliere : null,
-        author_id: user.id,
-      });
-      if (error) throw error;
+      const { error: alertError } = await supabase
+        .from("announcements")
+        .insert({
+          title: alertTitle.trim(),
+
+          message: alertMessage.trim(),
+
+          target_level: alertLevel,
+
+          target_filiere: isEngineeringLevel(alertLevel)
+            ? alertFiliere
+            : null,
+
+          author_id: user.id,
+        });
+
+      if (alertError) throw alertError;
+
       setAlertTitle("");
+
       setAlertMessage("");
+
       setAlertFiliere("");
+
+      setShowAlertForm(false);
+
+      setNotice("Alerte étudiante publiée.");
+
       await fetchData();
-      alert("Notification publiée avec succès !");
-    } catch (err: any) {
-      alert("Erreur : " + (err?.message || "Erreur inconnue"));
+    } catch (err) {
+      setError(errorMessage(err));
     } finally {
       setPostingAlert(false);
     }
-  };
+  }
 
-  // Supprimer une alerte emploi du temps
-  const handleDeleteAnnouncement = async (id: string | number) => {
-    if (!requireAuth()) return;
-    if (!window.confirm("Voulez-vous vraiment supprimer cette alerte ?")) return;
+  // =====================================================
+  // SUPPRESSION DES ALERTES
+  // =====================================================
 
-    setDeletingAnnouncementId(id);
+  async function handleDeleteAnnouncement(
+    announcement: Announcement
+  ) {
+    if (
+      !user ||
+      announcement.author_id !== user.id
+    ) {
+      return;
+    }
+
+    if (
+      !window.confirm(
+        "Supprimer cette alerte ?"
+      )
+    ) {
+      return;
+    }
+
+    setDeletingAnnouncementId(announcement.id);
+
+    setError("");
+
     try {
-      const { error } = await supabase
-        .from("announcements")
-        .delete()
-        .eq("id", id);
-      if (error) throw error;
+      const { data, error: deleteError } =
+        await supabase
+          .from("announcements")
+          .delete()
+          .eq("id", announcement.id)
+          .eq("author_id", user.id)
+          .select("id")
+          .maybeSingle();
+
+      if (deleteError) throw deleteError;
+
+      if (!data) {
+        throw new Error(
+          "Suppression impossible ou non autorisée."
+        );
+      }
+
+      setNotice("Alerte supprimée.");
+
       await fetchData();
-    } catch (err: any) {
-      alert("Erreur suppression : " + (err?.message || "Erreur inconnue"));
+    } catch (err) {
+      setError(errorMessage(err));
     } finally {
       setDeletingAnnouncementId(null);
     }
-  };
+  }
 
-  // Envoi d'une question au Chatbot Tuteur IA (avec document + fileUrl)
-  const sendToAI = async (customPrompt?: string, docOverride?: any) => {
-    const question = (customPrompt ?? chatInput).trim();
-    if (!question || aiLoading) return;
+  // =====================================================
+  // SELECTION POUR GEMINI
+  // =====================================================
 
-    const targetDoc = docOverride !== undefined ? docOverride : selectedDoc;
-    setMessages((prev) => [...prev, { role: "user", text: question }]);
-    if (!customPrompt) {
-      setChatInput("");
+  function selectDocument(doc: AcademicDocument) {
+    if (
+      !doc.file_url &&
+      !doc.content_summary?.trim()
+    ) {
+      setError(
+        "Ce document ne contient ni fichier ni énoncé."
+      );
+
+      return;
     }
-    setAiLoading(true);
 
-    const filiereLabel = targetDoc?.filiere ? `, Filière ${targetDoc.filiere}` : "";
-    const context = targetDoc
-      ? `Document sélectionné : ${targetDoc.title} (${targetDoc.type} - Module ${targetDoc.module}, Niveau ${targetDoc.level}${filiereLabel}). Contenu / Énoncé : ${targetDoc.content_summary || "Non renseigné"}`
-      : "Aucun document spécifique sélectionné.";
-
-    const fileUrl =
-      typeof targetDoc?.file_url === "string" && targetDoc.file_url.trim()
-        ? targetDoc.file_url.trim()
-        : undefined;
-
-    try {
-      const res = await fetch("/api/ai", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: "document",
-          prompt: question,
-          documentContext: context,
-          fileUrl,
-        }),
-      });
-
-      const data = await res.json().catch(() => ({}));
-      const replyText = res.ok
-        ? data.reply || "Aucune réponse reçue."
-        : data.error || data.reply || `Erreur API (${res.status}).`;
-
-      setMessages((prev) => [...prev, { role: "ai", text: replyText }]);
-    } catch {
-      setMessages((prev) => [
-        ...prev,
-        { role: "ai", text: "Erreur de connexion avec l'assistant IA." },
-      ]);
-    } finally {
-      setAiLoading(false);
-    }
-  };
-
-  // Sélectionne le document et lance immédiatement l'analyse étape par étape
-  const handleAnalyzeDoc = (doc: any) => {
     setSelectedDoc(doc);
-    sendToAI(
-      "Explique-moi étape par étape la méthode pour résoudre ce document.",
-      doc
+
+    setError("");
+
+    window.setTimeout(() => {
+      document
+        .getElementById("assistant-ia")
+        ?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+    }, 100);
+  }
+
+  // =====================================================
+  // FILTRES
+  // =====================================================
+
+  const filteredResources = resources.filter((doc) => {
+    const searchText = [
+      doc.title,
+      doc.module,
+      doc.level,
+      doc.filiere,
+      doc.type,
+      doc.content_summary,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+
+    return (
+      (filterLevel === "all" ||
+        doc.level === filterLevel) &&
+      (filterFiliere === "all" ||
+        doc.filiere === filterFiliere) &&
+      (filterType === "all" ||
+        doc.type === filterType) &&
+      searchText.includes(
+        search.trim().toLowerCase()
+      )
     );
-  };
-
-  const filteredResources = resources.filter((r) => {
-    const matchesLevel = filterLevel === "all" || r.level === filterLevel;
-    const matchesFiliere =
-      filterFiliere === "all" || r.filiere === filterFiliere;
-    return matchesLevel && matchesFiliere;
   });
 
-  const filteredAnnouncements = announcements.filter((a) => {
-    const matchesLevel = filterLevel === "all" || a.target_level === filterLevel;
-    const matchesFiliere =
-      filterFiliere === "all" ||
-      !a.target_filiere ||
-      a.target_filiere === filterFiliere;
-    return matchesLevel && matchesFiliere;
-  });
+  const filteredAnnouncements =
+    announcements.filter((announcement) => {
+      return (
+        (filterLevel === "all" ||
+          announcement.target_level ===
+            filterLevel) &&
+        (filterFiliere === "all" ||
+          !announcement.target_filiere ||
+          announcement.target_filiere ===
+            filterFiliere)
+      );
+    });
 
-  const showFiliereFilter =
-    filterLevel === "all" || isEngineeringLevel(filterLevel);
+  // =====================================================
+  // CHARGEMENT
+  // =====================================================
 
-  const isEngineeringAlert = isEngineeringLevel(alertLevel);
+  if (loading) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-50">
+        <Loader2 className="h-10 w-10 animate-spin text-blue-600" />
+
+        <p className="text-sm font-medium text-slate-500">
+          Chargement de ton espace académique...
+        </p>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
+        <div className="max-w-md rounded-3xl bg-white p-8 text-center shadow-sm">
+          <p className="mb-5 text-slate-700">
+            {error ||
+              "Connexion étudiante nécessaire."}
+          </p>
+
+          <Link
+            href="/login"
+            className="inline-block rounded-xl bg-blue-600 px-5 py-3 text-white"
+          >
+            Se connecter
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  // =====================================================
+  // INTERFACE
+  // =====================================================
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* Header */}
-      <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Link
-            href="/"
-            className="flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-slate-100 text-slate-600"
-            title="Retour à l'accueil"
-          >
-            <ArrowLeft className="w-5 h-5" />
-            <img
-              src="/logo-ensa-tanger.png"
-              alt="Logo ENSA Tanger"
-              className="h-9 w-auto object-contain shrink-0"
-            />
-          </Link>
-          <div>
-            <h1 className="text-lg font-bold text-blue-700">
-              1. Académique &amp; Assistant IA
-            </h1>
-            <p className="text-xs text-slate-500">
-              TDs, anciens examens, tuteur IA et alertes de cours
-            </p>
+    <div className="min-h-screen bg-[#F5F7FB] text-slate-900">
+      {/* HEADER */}
+
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-[1500px] items-center justify-between gap-4 px-4 py-4 sm:px-8">
+          <div className="flex items-center gap-3">
+            <Link
+              href="/"
+              aria-label="Retour à l'accueil"
+              className="rounded-xl border border-slate-200 p-2.5 text-slate-600 hover:bg-slate-100"
+            >
+              <ArrowLeft className="h-5 w-5" />
+            </Link>
+
+            <div>
+              <h1 className="text-lg font-black tracking-tight text-blue-700 sm:text-xl">
+                ENSA Tanger Life
+              </h1>
+
+              <p className="text-xs text-slate-500">
+                Espace académique étudiant
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <span className="hidden text-sm font-medium text-slate-600 sm:block">
+              {profile?.full_name || "Étudiant"}
+            </span>
+
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 font-bold text-blue-700">
+              {(profile?.full_name ||
+                user.email ||
+                "E")
+                .charAt(0)
+                .toUpperCase()}
+            </div>
           </div>
         </div>
-        {profile?.full_name && (
-          <span className="text-xs text-slate-600 hidden sm:inline">
-            {profile.full_name}
-          </span>
-        )}
       </header>
 
-      <main className="max-w-7xl mx-auto p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Colonne Gauche : Bibliothèque & Formulaires (7 colonnes) */}
-        <div className="lg:col-span-7 space-y-6">
-          {/* Liste des TDs / Examens */}
-          <section className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-              <h2 className="font-bold text-slate-800 flex items-center gap-2">
-                <FileText className="w-5 h-5 text-blue-600" />
-                Ressources partagées ({filteredResources.length})
+      <main className="mx-auto max-w-[1500px] space-y-6 p-4 sm:p-8">
+        {/* BANNIERE */}
+
+        <section className="overflow-hidden rounded-3xl bg-gradient-to-r from-blue-700 via-blue-600 to-indigo-600 p-6 text-white sm:p-8">
+          <div className="flex items-center justify-between gap-5">
+            <div>
+              <div className="mb-3 inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1.5 text-xs font-medium">
+                <Sparkles className="h-4 w-4" />
+                Apprentissage assisté par Gemini
+              </div>
+
+              <h2 className="text-2xl font-black sm:text-3xl">
+                Apprends à ton rythme.
               </h2>
-              <div className="flex flex-wrap items-center gap-2">
+
+              <p className="mt-3 max-w-xl text-sm leading-6 text-blue-100">
+                Accède à tes cours, partage tes ressources
+                et prépare tes examens avec ton assistant IA.
+              </p>
+
+              <a
+                href="#assistant-ia"
+                className="mt-5 inline-flex items-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-bold text-blue-700 transition hover:bg-blue-50"
+              >
+                <Brain className="h-5 w-5" />
+                Utiliser ENSA AI
+              </a>
+            </div>
+
+            <Brain className="hidden h-32 w-32 text-white/20 md:block" />
+          </div>
+        </section>
+
+        {/* STATISTIQUES */}
+
+        <div className="grid grid-cols-3 gap-3 sm:gap-5">
+          {[
+            {
+              label: "Documents",
+              value: resources.length,
+              icon: FileText,
+              style: "bg-blue-50 text-blue-600",
+            },
+            {
+              label: "Mes partages",
+              value: resources.filter(
+                (doc) => doc.uploaded_by === user.id
+              ).length,
+              icon: Upload,
+              style: "bg-emerald-50 text-emerald-600",
+            },
+            {
+              label: "Alertes",
+              value: filteredAnnouncements.length,
+              icon: Bell,
+              style: "bg-amber-50 text-amber-600",
+            },
+          ].map((stat) => {
+            const Icon = stat.icon;
+
+            return (
+              <div
+                key={stat.label}
+                className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:p-5"
+              >
+                <div
+                  className={`w-fit rounded-xl p-3 ${stat.style}`}
+                >
+                  <Icon className="h-5 w-5" />
+                </div>
+
+                <div>
+                  <p className="text-2xl font-black">
+                    {stat.value}
+                  </p>
+
+                  <p className="text-xs text-slate-500 sm:text-sm">
+                    {stat.label}
+                  </p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* NOTIFICATIONS */}
+
+        {notice && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800"
+          >
+            <span className="flex items-center gap-2">
+              <CheckCircle2 className="h-5 w-5" />
+
+              {notice}
+            </span>
+
+            <button
+              type="button"
+              onClick={() => setNotice("")}
+              aria-label="Fermer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {error && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+          >
+            <span>{error}</span>
+
+            <button
+              type="button"
+              onClick={() => setError("")}
+              aria-label="Fermer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {/* DEUX COLONNES */}
+
+        <div className="grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-2">
+          {/* COLONNE DOCUMENTS */}
+
+          <div className="min-w-0 space-y-6">
+            <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="flex items-center gap-2 text-lg font-bold">
+                    <BookOpen className="h-5 w-5 text-blue-600" />
+                    Bibliothèque
+                  </h2>
+
+                  <p className="mt-1 text-xs text-slate-500">
+                    {filteredResources.length} ressource(s)
+                    disponible(s)
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setShowUpload(!showUpload)
+                  }
+                  className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
+                >
+                  {showUpload ? (
+                    <X className="h-4 w-4" />
+                  ) : (
+                    <Plus className="h-4 w-4" />
+                  )}
+
+                  {showUpload ? "Fermer" : "Partager"}
+                </button>
+              </div>
+
+              {/* FORMULAIRE DOCUMENT */}
+
+              {showUpload && (
+                <form
+                  onSubmit={handleUpload}
+                  className="mt-5 space-y-4 rounded-2xl border border-blue-100 bg-blue-50/50 p-4"
+                >
+                  <h3 className="flex items-center gap-2 font-bold text-blue-800">
+                    <Upload className="h-5 w-5" />
+                    Partager un document
+                  </h3>
+
+                  <input
+                    required
+                    maxLength={150}
+                    value={title}
+                    onChange={(e) =>
+                      setTitle(e.target.value)
+                    }
+                    placeholder="Titre du document"
+                    className={inputStyle}
+                  />
+
+                  <input
+                    required
+                    maxLength={100}
+                    value={moduleName}
+                    onChange={(e) =>
+                      setModuleName(e.target.value)
+                    }
+                    placeholder="Module : Analyse, Python..."
+                    className={inputStyle}
+                  />
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <select
+                      value={level}
+                      onChange={(e) => {
+                        setLevel(e.target.value);
+
+                        setFiliere("");
+                      }}
+                      className={inputStyle}
+                    >
+                      {LEVELS.map((item) => (
+                        <option key={item} value={item}>
+                          {item}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      value={docType}
+                      onChange={(e) =>
+                        setDocType(e.target.value)
+                      }
+                      className={inputStyle}
+                    >
+                      <option value="TD">TD</option>
+
+                      <option value="Examen">
+                        Examen
+                      </option>
+
+                      <option value="Cours">Cours</option>
+                    </select>
+                  </div>
+
+                  {isEngineeringLevel(level) && (
+                    <select
+                      required
+                      value={filiere}
+                      onChange={(e) =>
+                        setFiliere(e.target.value)
+                      }
+                      className={inputStyle}
+                    >
+                      <option value="">
+                        Choisir une filière
+                      </option>
+
+                      {FILIERES_ENSA_TANGER.map((item) => (
+                        <option
+                          key={item.value}
+                          value={item.value}
+                        >
+                          {item.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  <textarea
+                    rows={5}
+                    maxLength={14000}
+                    value={summaryText}
+                    onChange={(e) =>
+                      setSummaryText(e.target.value)
+                    }
+                    placeholder="Énoncé, résumé ou contenu du cours..."
+                    className={inputStyle}
+                  />
+
+                  <div className="rounded-2xl border-2 border-dashed border-blue-200 bg-white p-4">
+                    <label className="mb-3 block text-sm font-semibold text-blue-700">
+                      PDF ou image • 4 Mo maximum
+                    </label>
+
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".pdf,.png,.jpg,.jpeg,.webp"
+                      onChange={(e) =>
+                        setFile(
+                          e.target.files?.[0] || null
+                        )
+                      }
+                      className="w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-blue-100 file:px-3 file:py-2 file:text-blue-700"
+                    />
+
+                    {file && (
+                      <p className="mt-3 break-all text-xs text-slate-500">
+                        {file.name} •{" "}
+                        {(
+                          file.size /
+                          1024 /
+                          1024
+                        ).toFixed(2)}{" "}
+                        Mo
+                      </p>
+                    )}
+                  </div>
+
+                  <p className="text-xs leading-5 text-slate-500">
+                    Partage uniquement les documents que tu
+                    es autorisé à diffuser. Ne publie pas
+                    de données personnelles confidentielles.
+                  </p>
+
+                  <button
+                    type="submit"
+                    disabled={uploading}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 py-3 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    {uploading ? (
+                      <Loader2 className="h-5 w-5 animate-spin" />
+                    ) : (
+                      <Upload className="h-5 w-5" />
+                    )}
+
+                    {uploading
+                      ? "Publication..."
+                      : "Publier le document"}
+                  </button>
+                </form>
+              )}
+
+              {/* RECHERCHE */}
+
+              <div className="relative mt-5">
+                <Search className="absolute left-4 top-3.5 h-5 w-5 text-slate-400" />
+
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) =>
+                    setSearch(e.target.value)
+                  }
+                  placeholder="Rechercher un cours, TD ou module..."
+                  className={`${inputStyle} pl-12`}
+                />
+              </div>
+
+              {/* FILTRES */}
+
+              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
                 <select
                   value={filterLevel}
                   onChange={(e) => {
-                    const nextLevel = e.target.value;
-                    setFilterLevel(nextLevel);
+                    setFilterLevel(e.target.value);
+
                     if (
-                      nextLevel !== "all" &&
-                      !isEngineeringLevel(nextLevel)
+                      e.target.value !== "all" &&
+                      !isEngineeringLevel(
+                        e.target.value
+                      )
                     ) {
                       setFilterFiliere("all");
                     }
                   }}
-                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+                  className={inputStyle}
                 >
-                  <option value="all">Tous les niveaux</option>
-                  <option value="1AP">1AP</option>
-                  <option value="2AP">2AP</option>
-                  <option value="CI1">Cycle Ingénieur 1A</option>
-                  <option value="CI2">Cycle Ingénieur 2A</option>
-                  <option value="CI3">Cycle Ingénieur 3A</option>
+                  <option value="all">
+                    Tous niveaux
+                  </option>
+
+                  {LEVELS.map((item) => (
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
+                  ))}
                 </select>
 
-                {showFiliereFilter && (
+                <select
+                  value={filterType}
+                  onChange={(e) =>
+                    setFilterType(e.target.value)
+                  }
+                  className={inputStyle}
+                >
+                  <option value="all">Tous types</option>
+
+                  <option value="TD">TD</option>
+
+                  <option value="Cours">Cours</option>
+
+                  <option value="Examen">Examen</option>
+                </select>
+
+                {(filterLevel === "all" ||
+                  isEngineeringLevel(filterLevel)) && (
                   <select
                     value={filterFiliere}
-                    onChange={(e) => setFilterFiliere(e.target.value)}
-                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+                    onChange={(e) =>
+                      setFilterFiliere(e.target.value)
+                    }
+                    className={inputStyle}
                   >
-                    <option value="all">Toutes les filières</option>
-                    {FILIERES_ENSA_TANGER.map((f) => (
-                      <option key={f.value} value={f.value}>
-                        {f.value}
-                      </option>
-                    ))}
+                    <option value="all">
+                      Toutes filières
+                    </option>
+
+                    {FILIERES_ENSA_TANGER.map(
+                      (item) => (
+                        <option
+                          key={item.value}
+                          value={item.value}
+                        >
+                          {item.value}
+                        </option>
+                      )
+                    )}
                   </select>
                 )}
               </div>
-            </div>
 
-            {filteredResources.length === 0 ? (
-              <p className="text-sm text-slate-500 py-4 text-center">
-                Aucun document pour ce filtre. Soyez le premier à en partager un
-                ci-dessous !
-              </p>
-            ) : (
-              <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
-                {filteredResources.map((doc) => (
-                  <div
-                    key={doc.id}
-                    className={`p-4 rounded-xl border transition ${selectedDoc?.id === doc.id
-                      ? "border-blue-500 bg-blue-50/40"
-                      : "border-slate-200 hover:border-blue-300"
+              {/* DOCUMENTS */}
+
+              <div className="mt-5 max-h-[650px] space-y-3 overflow-y-auto pr-1">
+                {filteredResources.length === 0 ? (
+                  <div className="rounded-2xl bg-slate-50 p-8 text-center">
+                    <FileText className="mx-auto mb-3 h-10 w-10 text-slate-300" />
+
+                    <p className="font-semibold text-slate-600">
+                      Aucun document trouvé
+                    </p>
+
+                    <p className="mt-2 text-xs text-slate-400">
+                      Modifie tes filtres ou partage une
+                      nouvelle ressource.
+                    </p>
+                  </div>
+                ) : (
+                  filteredResources.map((doc) => (
+                    <article
+                      key={doc.id}
+                      className={`rounded-2xl border p-4 transition ${
+                        selectedDoc?.id === doc.id
+                          ? "border-blue-400 bg-blue-50"
+                          : "border-slate-200 hover:border-blue-300 hover:shadow-sm"
                       }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <span className="inline-block px-2 py-0.5 text-xs font-semibold rounded bg-blue-100 text-blue-700 mr-2">
-                          {doc.level}
-                          {doc.filiere ? ` • ${doc.filiere}` : ""} • {doc.type}
-                        </span>
-                        <span className="text-xs font-medium text-slate-500">
-                          {doc.module}
-                        </span>
-                        <h3 className="font-semibold text-slate-900 mt-1">
-                          {doc.title}
-                        </h3>
+                    >
+                      <div className="flex items-start gap-3">
+                        <div className="rounded-xl bg-blue-100 p-3">
+                          <FileText className="h-5 w-5 text-blue-600" />
+                        </div>
+
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap gap-2 text-xs">
+                            <span className="rounded-lg bg-blue-100 px-2 py-1 font-semibold text-blue-700">
+                              {doc.level}
+                            </span>
+
+                            {doc.filiere && (
+                              <span className="rounded-lg bg-purple-100 px-2 py-1 font-semibold text-purple-700">
+                                {doc.filiere}
+                              </span>
+                            )}
+
+                            <span className="rounded-lg bg-slate-100 px-2 py-1 font-medium text-slate-600">
+                              {doc.type}
+                            </span>
+                          </div>
+
+                          <h3 className="mt-2 break-words font-bold text-slate-800">
+                            {doc.title}
+                          </h3>
+
+                          <p className="mt-1 text-xs font-medium text-blue-600">
+                            {doc.module}
+                          </p>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        {doc.file_url && (
-                          <a
-                            href={doc.file_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs flex items-center gap-1"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" /> PDF
-                          </a>
-                        )}
+
+                      {doc.content_summary && (
+                        <p className="mt-3 line-clamp-3 text-sm leading-6 text-slate-500">
+                          {doc.content_summary}
+                        </p>
+                      )}
+
+                      <div className="mt-4 flex flex-wrap gap-2">
                         <button
                           type="button"
-                          disabled={aiLoading}
-                          onClick={() => handleAnalyzeDoc(doc)}
-                          className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-50"
+                          onClick={() =>
+                            selectDocument(doc)
+                          }
+                          className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700"
                         >
-                          Analyser avec IA
+                          <Sparkles className="h-4 w-4" />
+
+                          {selectedDoc?.id === doc.id
+                            ? "Document sélectionné"
+                            : "Utiliser avec IA"}
                         </button>
-                        {user && doc.uploaded_by === user.id && (
+
+                        {doc.file_url && (
                           <button
                             type="button"
-                            disabled={deletingDocId === doc.id}
-                            onClick={() => handleDeleteDoc(doc)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-medium disabled:opacity-50"
-                            title="Supprimer le document"
+                            disabled={
+                              openingDocId === doc.id
+                            }
+                            onClick={() =>
+                              openDocument(doc)
+                            }
+                            className="flex items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200 disabled:opacity-50"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            {deletingDocId === doc.id ? "..." : "Supprimer"}
+                            <ExternalLink className="h-4 w-4" />
+
+                            {openingDocId === doc.id
+                              ? "Chargement..."
+                              : "Télécharger"}
+                          </button>
+                        )}
+
+                        {doc.uploaded_by === user.id && (
+                          <button
+                            type="button"
+                            disabled={
+                              deletingDocId === doc.id
+                            }
+                            onClick={() =>
+                              handleDeleteDoc(doc)
+                            }
+                            className="flex items-center gap-1.5 rounded-xl bg-red-50 px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-100 disabled:opacity-50"
+                          >
+                            <Trash2 className="h-4 w-4" />
+
+                            {deletingDocId === doc.id
+                              ? "Suppression..."
+                              : "Supprimer"}
                           </button>
                         )}
                       </div>
-                    </div>
-                    {doc.content_summary && (
-                      <p className="text-xs text-slate-600 mt-2 line-clamp-2">
-                        {doc.content_summary}
-                      </p>
-                    )}
-                  </div>
-                ))}
+                    </article>
+                  ))
+                )}
               </div>
-            )}
-          </section>
+            </section>
 
-          {/* Formulaire de partage de document */}
-          <section className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-            <h2 className="font-bold text-slate-800 flex items-center gap-2 mb-4">
-              <Upload className="w-5 h-5 text-blue-600" />
-              Partager un TD, un Cours ou un Ancien Examen
-            </h2>
-            <form onSubmit={handleUpload} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input
-                  type="text"
-                  required
-                  placeholder="Titre (ex: Examen Algèbre 2025)"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  type="text"
-                  required
-                  placeholder="Module (ex: Réseaux CCNA, Analyse...)"
-                  value={moduleName}
-                  onChange={(e) => setModuleName(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
+            {/* ALERTES ETUDIANTES */}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <select
-                  value={level}
-                  onChange={(e) => {
-                    const nextLevel = e.target.value;
-                    setLevel(nextLevel);
-                    if (!isEngineeringLevel(nextLevel)) {
-                      setFiliere("");
-                    }
-                  }}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            <section className="rounded-3xl border border-amber-200 bg-amber-50/80 p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="flex items-center gap-2 text-lg font-bold text-amber-900">
+                  <BellPlus className="h-5 w-5" />
+                  Alertes de cours
+                </h2>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setShowAlertForm(!showAlertForm)
+                  }
+                  className="flex items-center gap-2 rounded-xl bg-amber-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-amber-700"
                 >
-                  <option value="1AP">1AP</option>
-                  <option value="2AP">2AP</option>
-                  <option value="CI1">Cycle Ingénieur 1A</option>
-                  <option value="CI2">Cycle Ingénieur 2A</option>
-                  <option value="CI3">Cycle Ingénieur 3A</option>
-                </select>
-                <select
-                  value={docType}
-                  onChange={(e) => setDocType(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                >
-                  <option value="TD">TD</option>
-                  <option value="Examen">Ancien Examen</option>
-                  <option value="Cours">Cours / Résumé</option>
-                </select>
+                  <Plus className="h-4 w-4" />
+
+                  {showAlertForm ? "Fermer" : "Signaler"}
+                </button>
               </div>
 
-              {isEngineeringLevel(level) && (
-                <div>
-                  <select
-                    required
-                    value={filiere}
-                    onChange={(e) => setFiliere(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                  >
-                    <option value="">Choisir la filière (Cycle Ingénieur)...</option>
-                    {FILIERES_ENSA_TANGER.map((f) => (
-                      <option key={f.value} value={f.value}>
-                        {f.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              <textarea
-                rows={3}
-                placeholder="Collez ici l'énoncé clé ou un résumé du contenu (permet à l'IA d'expliquer l'exercice et d'en générer d'autres)..."
-                value={summaryText}
-                onChange={(e) => setSummaryText(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-
-              <div>
-                <label className="block text-xs text-slate-500 mb-1">
-                  Fichier PDF ou Image (optionnel)
-                </label>
-                <input
-                  type="file"
-                  accept=".pdf,.png,.jpg,.jpeg,.doc,.docx"
-                  onChange={(e) => setFile(e.target.files?.[0] || null)}
-                  className="text-sm text-slate-600"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={uploading}
-                className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50"
-              >
-                {uploading ? "Envoi en cours..." : "Publier le document"}
-              </button>
-            </form>
-          </section>
-
-          {/* Publier une notification d'emploi du temps / cours annulé */}
-          <section className="bg-amber-50 p-6 rounded-2xl border border-amber-200 space-y-4">
-            <h2 className="font-bold text-amber-900 flex items-center gap-2">
-              <BellPlus className="w-5 h-5 text-amber-700" />
-              Signaler un changement d&apos;emploi du temps ou un cours annulé
-            </h2>
-            <form onSubmit={handlePostAlert} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <input
-                  type="text"
-                  required
-                  placeholder="Objet (ex: Cours de Physique 1AP annulé demain)"
-                  value={alertTitle}
-                  onChange={(e) => setAlertTitle(e.target.value)}
-                  className="sm:col-span-2 rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm"
-                />
-                <select
-                  value={alertLevel}
-                  onChange={(e) => {
-                    const nextLevel = e.target.value;
-                    setAlertLevel(nextLevel);
-                    if (!isEngineeringLevel(nextLevel)) {
-                      setAlertFiliere("");
-                    }
-                  }}
-                  className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm"
-                >
-                  <option value="1AP">1AP</option>
-                  <option value="2AP">2AP</option>
-                  <option value="CI1">Cycle Ingénieur 1A</option>
-                  <option value="CI2">Cycle Ingénieur 2A</option>
-                  <option value="CI3">Cycle Ingénieur 3A</option>
-                </select>
-              </div>
-
-              {isEngineeringAlert && (
-                <div>
-                  <select
-                    required
-                    value={alertFiliere}
-                    onChange={(e) => setAlertFiliere(e.target.value)}
-                    className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm"
-                  >
-                    <option value="">Choisir la filière (Cycle Ingénieur)...</option>
-                    {FILIERES_ENSA_TANGER.map((f) => (
-                      <option key={f.value} value={f.value}>
-                        {f.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              <input
-                type="text"
-                required
-                placeholder="Détails (ex: Reporté à vendredi 14h en Amphi B)"
-                value={alertMessage}
-                onChange={(e) => setAlertMessage(e.target.value)}
-                className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm"
-              />
-              <button
-                type="submit"
-                disabled={postingAlert}
-                className="px-4 py-2 rounded-lg bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700 disabled:opacity-50"
-              >
-                {postingAlert ? "Publication..." : "Diffuser l'alerte"}
-              </button>
-            </form>
-
-            {filteredAnnouncements.length > 0 && (
-              <div className="pt-3 border-t border-amber-200 space-y-2">
-                <p className="text-xs font-semibold text-amber-900">
-                  Alertes récentes ({filteredAnnouncements.length})
-                </p>
-                {filteredAnnouncements.map((a) => (
-                  <div
-                    key={a.id}
-                    className="bg-white border border-amber-200 rounded-xl p-3 flex items-start justify-between gap-2 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <span className="inline-block px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold mr-2">
-                        {a.target_level}
-                        {a.target_filiere ? ` • ${a.target_filiere}` : ""}
-                      </span>
-                      <span className="font-semibold text-slate-900">
-                        {a.title}
-                      </span>
-                      <p className="text-slate-600 mt-1">{a.message}</p>
-                    </div>
-                    {user && (
-                      <button
-                        type="button"
-                        disabled={deletingAnnouncementId === a.id}
-                        onClick={() => handleDeleteAnnouncement(a.id)}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-red-200 text-red-600 hover:bg-red-50 text-[11px] font-medium disabled:opacity-50 shrink-0"
-                        title="Supprimer cette alerte"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                        {deletingAnnouncementId === a.id ? "..." : "Supprimer"}
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        </div>
-
-        {/* Colonne Droite : Chatbot Tuteur IA (5 colonnes) */}
-        <div className="lg:col-span-5">
-          <section className="bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col h-[720px] sticky top-6">
-            <div className="p-4 border-b border-slate-200 bg-blue-600 text-white rounded-t-2xl">
-              <div className="flex items-center gap-2 font-bold">
-                <Bot className="w-5 h-5" />
-                <span>Tuteur IA — TDs &amp; Examens</span>
-              </div>
-              <p className="text-xs text-blue-100 mt-1">
-                {selectedDoc
-                  ? `Document actif : ${selectedDoc.title}`
-                  : "Aucun document sélectionné (cliquez sur 'Analyser avec IA' à gauche)"}
+              <p className="mt-3 text-xs leading-5 text-amber-800">
+                Informations partagées par les étudiants.
+                Elles ne constituent pas des annonces
+                officielles de l'établissement.
               </p>
-            </div>
 
-            {/* Boutons d'actions rapides IA */}
-            {selectedDoc && (
-              <div className="p-2.5 bg-blue-50 border-b border-blue-100 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={aiLoading}
-                  onClick={() =>
-                    sendToAI(
-                      "Explique-moi étape par étape la méthode pour résoudre ce document."
-                    )
-                  }
-                  className="text-xs bg-white border border-blue-200 text-blue-700 px-2.5 py-1 rounded-lg hover:bg-blue-100 flex items-center gap-1 disabled:opacity-50"
+              {showAlertForm && (
+                <form
+                  onSubmit={handlePostAlert}
+                  className="mt-5 space-y-3"
                 >
-                  <Sparkles className="w-3 h-3" /> Expliquer ce TD/Examen
-                </button>
-                <button
-                  type="button"
-                  disabled={aiLoading}
-                  onClick={() =>
-                    sendToAI(
-                      "Génère un nouvel exercice d'entraînement similaire avec son corrigé détaillé."
-                    )
-                  }
-                  className="text-xs bg-white border border-blue-200 text-blue-700 px-2.5 py-1 rounded-lg hover:bg-blue-100 flex items-center gap-1 disabled:opacity-50"
-                >
-                  <Sparkles className="w-3 h-3" /> Générer un exercice similaire
-                </button>
-              </div>
-            )}
+                  <input
+                    required
+                    maxLength={150}
+                    value={alertTitle}
+                    onChange={(e) =>
+                      setAlertTitle(e.target.value)
+                    }
+                    placeholder="Ex. Changement de salle"
+                    className={inputStyle}
+                  />
 
-            {/* Fil de discussion */}
-            <div className="flex-1 p-4 overflow-y-auto space-y-3">
-              {messages.map((m, idx) => (
-                <div
-                  key={idx}
-                  className={`p-3 rounded-xl text-sm ${m.role === "user"
-                    ? "bg-blue-600 text-white ml-8 whitespace-pre-wrap"
-                    : "bg-slate-100 text-slate-800 mr-8 space-y-2 [&_h3]:font-bold [&_h3]:text-sm [&_h4]:font-semibold [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_hr]:my-2 [&_pre]:bg-slate-900 [&_pre]:text-slate-100 [&_pre]:p-2.5 [&_pre]:rounded-lg [&_pre]:overflow-x-auto [&_code]:text-xs"
-                    }`}
-                >
-                  {m.role === "user" ? (
-                    m.text
-                  ) : (
-                    <ReactMarkdown>{m.text}</ReactMarkdown>
+                  <select
+                    value={alertLevel}
+                    onChange={(e) => {
+                      setAlertLevel(e.target.value);
+
+                      setAlertFiliere("");
+                    }}
+                    className={inputStyle}
+                  >
+                    {LEVELS.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+
+                  {isEngineeringLevel(alertLevel) && (
+                    <select
+                      required
+                      value={alertFiliere}
+                      onChange={(e) =>
+                        setAlertFiliere(e.target.value)
+                      }
+                      className={inputStyle}
+                    >
+                      <option value="">
+                        Choisir une filière
+                      </option>
+
+                      {FILIERES_ENSA_TANGER.map(
+                        (item) => (
+                          <option
+                            key={item.value}
+                            value={item.value}
+                          >
+                            {item.label}
+                          </option>
+                        )
+                      )}
+                    </select>
                   )}
-                </div>
-              ))}
-              {aiLoading && (
-                <div className="text-xs text-slate-500 italic">
-                  L&apos;assistant rédige la solution...
-                </div>
-              )}
-            </div>
 
-            {/* Zone de saisie */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                sendToAI();
-              }}
-              className="p-3 border-t border-slate-200 flex gap-2"
-            >
-              <input
-                type="text"
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                placeholder="Posez votre question ou collez un énoncé..."
-                className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-              <button
-                type="submit"
-                disabled={aiLoading}
-                className="p-2.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
-              >
-                <Send className="w-4 h-4" />
-              </button>
-            </form>
-          </section>
+                  <textarea
+                    required
+                    rows={3}
+                    maxLength={2000}
+                    value={alertMessage}
+                    onChange={(e) =>
+                      setAlertMessage(e.target.value)
+                    }
+                    placeholder="Précise la date, l'heure et les détails..."
+                    className={inputStyle}
+                  />
+
+                  <button
+                    type="submit"
+                    disabled={postingAlert}
+                    className="w-full rounded-xl bg-amber-600 py-3 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+                  >
+                    {postingAlert
+                      ? "Publication..."
+                      : "Diffuser l'alerte"}
+                  </button>
+                </form>
+              )}
+
+              <div className="mt-5 space-y-3">
+                {filteredAnnouncements.length === 0 ? (
+                  <p className="rounded-xl bg-white p-4 text-center text-sm text-slate-500">
+                    Aucune alerte pour le moment.
+                  </p>
+                ) : (
+                  filteredAnnouncements.map(
+                    (announcement) => (
+                      <article
+                        key={announcement.id}
+                        className="rounded-2xl border border-amber-200 bg-white p-4"
+                      >
+                        <span className="rounded-lg bg-amber-100 px-2 py-1 text-xs font-bold text-amber-800">
+                          {announcement.target_level}
+
+                          {announcement.target_filiere
+                            ? ` • ${announcement.target_filiere}`
+                            : ""}
+                        </span>
+
+                        <h3 className="mt-3 break-words font-semibold">
+                          {announcement.title}
+                        </h3>
+
+                        <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-slate-600">
+                          {announcement.message}
+                        </p>
+
+                        {announcement.author_id ===
+                          user.id && (
+                          <button
+                            type="button"
+                            disabled={
+                              deletingAnnouncementId ===
+                              announcement.id
+                            }
+                            onClick={() =>
+                              handleDeleteAnnouncement(
+                                announcement
+                              )
+                            }
+                            className="mt-3 flex items-center gap-1.5 rounded-lg bg-red-50 px-3 py-1.5 text-xs font-medium text-red-600"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+
+                            {deletingAnnouncementId ===
+                            announcement.id
+                              ? "Suppression..."
+                              : "Supprimer"}
+                          </button>
+                        )}
+                      </article>
+                    )
+                  )
+                )}
+              </div>
+            </section>
+          </div>
+
+          {/* COLONNE INTELLIGENCE ARTIFICIELLE */}
+
+          <div className="min-w-0">
+            <AcademicAI
+              key={
+                selectedDoc
+                  ? `document-${selectedDoc.id}`
+                  : "general-chat"
+              }
+              selectedDoc={selectedDoc}
+              onClearDocument={() =>
+                setSelectedDoc(null)
+              }
+            />
+          </div>
         </div>
       </main>
     </div>
