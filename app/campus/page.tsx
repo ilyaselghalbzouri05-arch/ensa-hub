@@ -278,7 +278,7 @@ export default function CampusPage() {
 
   const [courseDraft, setCourseDraft] = useState<CoursePlan>(EMPTY_COURSE);
   const [savedCourse, setSavedCourse] = useState<CoursePlan | null>(null);
-  const [currentTime, setCurrentTime] = useState(Date.now());
+  const [currentTime, setCurrentTime] = useState<number | null>(null);
 
   const fetchCampusData = useCallback(async () => {
     setPageLoading(true);
@@ -344,6 +344,7 @@ export default function CampusPage() {
   }, []);
 
   useEffect(() => {
+    setCurrentTime(Date.now());
     const interval = window.setInterval(() => {
       setCurrentTime(Date.now());
     }, 30_000);
@@ -470,9 +471,10 @@ export default function CampusPage() {
     ? new Date(savedCourse.startsAt).getTime()
     : Number.NaN;
 
-  const minutesUntilCourse = Number.isFinite(courseStartTimestamp)
-    ? Math.ceil((courseStartTimestamp - currentTime) / 60_000)
-    : null;
+  const minutesUntilCourse =
+    currentTime !== null && Number.isFinite(courseStartTimestamp)
+      ? Math.ceil((courseStartTimestamp - currentTime) / 60_000)
+      : null;
 
   const distanceToCourse =
     currentCoords && courseCoords
@@ -1327,7 +1329,7 @@ export default function CampusPage() {
                     Salle : {savedCourse.room}
                   </p>
 
-                  {minutesUntilCourse !== null && (
+                  {minutesUntilCourse !== null && currentTime !== null && (
                     <p className="mt-3 text-sm font-semibold text-emerald-800">
                       {courseStartTimestamp < currentTime
                         ? "L'heure de début est passée."
