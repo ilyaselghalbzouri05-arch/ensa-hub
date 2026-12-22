@@ -4,6 +4,26 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 
+const FILIERES_INGENIEUR = [
+  "Cybersécurité",
+  "Génie Informatique (GINF)",
+  "Génie des Systèmes de Télécommunications et Réseaux (GSTR)",
+  "Génie Industriel et Logistique (GIL)",
+  "Génie Éco-Énergétique et Environnement Industriel (G3EI)",
+  "Génie Mécanique",
+  "Génie Complexe / Systèmes Embarqués",
+];
+
+function getDefaultFiliere(role: string, filiere: string): string | null {
+  if (role === "student_eng") {
+    return filiere.trim() || null;
+  }
+  if (role === "student_1ap" || role === "student_2ap") {
+    return "Cycle Préparatoire";
+  }
+  return null;
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const [isSignUp, setIsSignUp] = useState(false);
@@ -16,6 +36,15 @@ export default function LoginPage() {
   const [info, setInfo] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
+  const isEngineeringCycle = role === "student_eng";
+
+  const handleRoleChange = (nextRole: string) => {
+    setRole(nextRole);
+    if (nextRole !== "student_eng") {
+      setFiliere("");
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -24,9 +53,14 @@ export default function LoginPage() {
 
     try {
       const cleanName = fullName.trim();
-      const cleanFiliere = filiere.trim() || "Cycle Préparatoire";
 
       if (isSignUp) {
+        if (isEngineeringCycle && !filiere) {
+          throw new Error("Veuillez sélectionner votre filière.");
+        }
+
+        const resolvedFiliere = getDefaultFiliere(role, filiere);
+
         const { data, error: signUpError } = await supabase.auth.signUp({
           email: email.trim(),
           password,
@@ -34,7 +68,7 @@ export default function LoginPage() {
             data: {
               full_name: cleanName,
               role,
-              filiere: cleanFiliere,
+              filiere: resolvedFiliere,
             },
           },
         });
@@ -45,7 +79,7 @@ export default function LoginPage() {
             id: data.user.id,
             full_name: cleanName,
             role,
-            filiere: cleanFiliere,
+            filiere: resolvedFiliere,
           });
           if (profileError) throw profileError;
           router.push("/");
@@ -68,6 +102,8 @@ export default function LoginPage() {
 
       // Garantit qu'une ligne profil existe même pour un compte créé avant
       if (signInData.user) {
+        const metaRole = signInData.user.user_metadata?.role || "student_1ap";
+        const metaFiliere = signInData.user.user_metadata?.filiere ?? "";
         const fallbackName =
           signInData.user.user_metadata?.full_name ||
           signInData.user.email?.split("@")[0] ||
@@ -79,8 +115,8 @@ export default function LoginPage() {
             {
               id: signInData.user.id,
               full_name: fallbackName,
-              role: signInData.user.user_metadata?.role || "student_1ap",
-              filiere: signInData.user.user_metadata?.filiere || "Cycle Préparatoire",
+              role: metaRole,
+              filiere: getDefaultFiliere(metaRole, String(metaFiliere)),
             },
             { onConflict: "id", ignoreDuplicates: true }
           );
@@ -141,7 +177,7 @@ export default function LoginPage() {
                 </label>
                 <select
                   value={role}
-                  onChange={(e) => setRole(e.target.value)}
+                  onChange={(e) => handleRoleChange(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
                 >
                   <option value="student_1ap">Étudiant 1AP</option>
@@ -151,18 +187,28 @@ export default function LoginPage() {
                 </select>
               </div>
 
-              <div>
-                <label className="block text-sm font-medium text-slate-700">
-                  Filière (optionnel)
-                </label>
-                <input
-                  type="text"
-                  value={filiere}
-                  onChange={(e) => setFiliere(e.target.value)}
-                  placeholder="Ex: Cybersécurité, GINF, GSTR..."
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
-                />
-              </div>
+              {isEngineeringCycle && (
+                <div>
+                  <label className="block text-sm font-medium text-slate-700">
+                    Filière
+                  </label>
+                  <select
+                    required
+                    value={filiere}
+                    onChange={(e) => setFiliere(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                  >
+                    <option value="" disabled>
+                      Sélectionner une filière
+                    </option>
+                    {FILIERES_INGENIEUR.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </>
           )}
 
