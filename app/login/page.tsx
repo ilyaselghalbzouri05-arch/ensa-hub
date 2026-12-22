@@ -5,13 +5,12 @@ import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 
 const FILIERES_INGENIEUR = [
-  "Cybersécurité",
   "Génie Informatique (GINF)",
-  "Génie des Systèmes de Télécommunications et Réseaux (GSTR)",
-  "Génie Industriel et Logistique (GIL)",
-  "Génie Éco-Énergétique et Environnement Industriel (G3EI)",
-  "Génie Mécanique",
-  "Génie Complexe / Systèmes Embarqués",
+  "Génie Systèmes et Réseaux (GSR)",
+  "Génie des Systèmes Électroniques et Automatique (GSEA)",
+  "Génie Industriel (GIND)",
+  "Génie Énergétique et Environnement Industriel (G2EI)",
+  "Cybersecurity and Cyberintelligence (CSI)",
 ];
 
 function getDefaultFiliere(role: string, filiere: string): string | null {
@@ -182,7 +181,9 @@ export default function LoginPage() {
                 >
                   <option value="student_1ap">Étudiant 1AP</option>
                   <option value="student_2ap">Étudiant 2AP</option>
-                  <option value="student_eng">Cycle Ingénieur (1A / 2A / 3A)</option>
+                  <option value="student_eng">Cycle Ingénieur (1A) </option>
+                  <option value="student_eng">Cycle Ingénieur (2A)</option>
+                  <option value="student_eng">Cycle Ingénieur (3A)</option>
                   <option value="professor">Professeur / Administration</option>
                 </select>
               </div>
