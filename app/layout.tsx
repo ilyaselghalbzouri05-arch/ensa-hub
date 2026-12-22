@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import { GoogleAnalytics } from "@next/third-parties/google";
+import Script from "next/script";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -18,8 +18,7 @@ export const metadata: Metadata = {
   description: "Plateforme étudiante ENSA Tanger",
 };
 
-const GA_MEASUREMENT_ID =
-  process.env.NEXT_PUBLIC_GA_ID || "G-H1ZH7WT1M6";
+const GA_ID = "G-H1ZH7WT1M6";
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
@@ -29,7 +28,18 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="min-h-full flex flex-col">
         {children}
-        <GoogleAnalytics gaId={GA_MEASUREMENT_ID} />
+        <Script
+          src={`https://www.googletagmanager.com/gtag/js?id=${GA_ID}`}
+          strategy="afterInteractive"
+        />
+        <Script id="google-analytics" strategy="afterInteractive">
+          {`
+            window.dataLayer = window.dataLayer || [];
+            function gtag(){dataLayer.push(arguments);}
+            gtag('js', new Date());
+            gtag('config', '${GA_ID}');
+          `}
+        </Script>
       </body>
     </html>
   );
